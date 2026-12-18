@@ -3,10 +3,10 @@ package com.scoped.app
 
 import android.os.Bundle
 import android.graphics.BitmapFactory
+import android.graphics.Paint
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -30,7 +30,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -39,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +46,12 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import android.app.Activity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.runtime.DisposableEffect
 
 private val BG = Color(0xFF090D12)
@@ -89,22 +93,52 @@ fun ScopedTheme(content: @Composable () -> Unit) {
 @Composable
 fun ScopedApp() {
     var inWorkspace by remember { mutableStateOf(false) }
-    var projectName by remember { mutableStateOf("Untitled Project") }
+    var activeProject by remember { mutableStateOf(SightProject("Untitled Project")) }
+    var savedProjects by remember { mutableStateOf(emptyList<String>()) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val projectDirectory = remember(context) { java.io.File(context.filesDir, "projects") }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(projectDirectory) {
+        savedProjects = withContext(Dispatchers.IO) {
+            ProjectStore.list(projectDirectory)
+        }
+    }
 
     if (inWorkspace) {
         WorkspaceScreen(
-            projectName = projectName,
+            project = activeProject,
+            onSave = { project ->
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { ProjectStore.save(projectDirectory, project) }
+                        savedProjects = withContext(Dispatchers.IO) { ProjectStore.list(projectDirectory) }
+                        Toast.makeText(context, "Project saved", Toast.LENGTH_SHORT).show()
+                    } catch (error: Exception) {
+                        Toast.makeText(context, "Save failed: ${error.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
             onExit = { inWorkspace = false }
         )
     } else {
         HomeScreen(
-            onCreate = {
-                projectName = "Untitled Project"
+            onCreate = { name ->
+                activeProject = SightProject(name)
                 inWorkspace = true
             },
+            projects = savedProjects,
             onOpen = { name ->
-                projectName = name
-                inWorkspace = true
+                scope.launch {
+                    try {
+                        activeProject = withContext(Dispatchers.IO) {
+                            ProjectStore.load(projectDirectory, name)
+                        }
+                        inWorkspace = true
+                    } catch (error: Exception) {
+                        Toast.makeText(context, "Could not open project: ${error.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
             }
         )
     }
@@ -184,10 +218,13 @@ fun AmbientBackground(modifier: Modifier = Modifier) {
 
 @Composable
 fun HomeScreen(
-    onCreate: () -> Unit,
+    onCreate: (String) -> Unit,
+    projects: List<String>,
     onOpen: (String) -> Unit
 ) {
     var section by remember { mutableStateOf("OVERVIEW") }
+    var showCreateDialog by remember { mutableStateOf(false) }
+    var newProjectName by remember { mutableStateOf("") }
 
     Box(
         Modifier
@@ -299,19 +336,14 @@ fun HomeScreen(
                         }
 
                         else -> {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 HomeAction(
                                     title = "NEW PROJECT",
                                     description = "Start with an empty canvas",
-                                    onClick = onCreate
-                                )
-
-                                HomeAction(
-                                    title = "OPEN PROJECT",
-                                    description = "Open a recent project",
-                                    onClick = { onOpen("Untitled Project") }
+                                    onClick = {
+                                        newProjectName = ""
+                                        showCreateDialog = true
+                                    }
                                 )
                             }
 
@@ -325,13 +357,49 @@ fun HomeScreen(
 
                             Spacer(Modifier.height(12.dp))
 
-                            Text(
-                                "No saved projects yet.",
-                                color = MUTED,
-                                fontSize = 13.sp
-                            )
+                            if (projects.isEmpty()) {
+                                Text("No saved projects yet.", color = MUTED, fontSize = 13.sp)
+                            } else {
+                                projects.forEach { name ->
+                                    Text(
+                                        "▧  $name",
+                                        color = TEXT,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onOpen(name) }
+                                            .padding(vertical = 10.dp)
+                                    )
+                                }
+
+                            }
                         }
                     }
+                }
+
+                if (showCreateDialog) {
+                    AlertDialog(
+                        onDismissRequest = { showCreateDialog = false },
+                        title = { Text("New sight project") },
+                        text = {
+                            OutlinedTextField(
+                                value = newProjectName,
+                                onValueChange = { newProjectName = it },
+                                singleLine = true,
+                                label = { Text("Project name") }
+                            )
+                        },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                val name = newProjectName.trim()
+                                if (name.isNotEmpty()) onCreate(name)
+                                showCreateDialog = false
+                            }) { Text("CREATE") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showCreateDialog = false }) { Text("CANCEL") }
+                        }
+                    )
                 }
             }
         }
@@ -392,7 +460,7 @@ fun HomeAction(
 
 // WORKSPACE ENVIRONMENT
 
-private data class ImportedPng(
+internal data class ImportedPng(
     val bitmap: ImageBitmap,
     val x: Float,
     val y: Float,
@@ -402,31 +470,64 @@ private data class ImportedPng(
 
 @Composable
 fun WorkspaceScreen(
-    projectName: String,
+    project: SightProject,
+    onSave: (SightProject) -> Unit,
     onExit: () -> Unit
 ) {
     var toolsOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
     var propertiesOpen by remember { mutableStateOf(false) }
     var selectedTool by remember { mutableStateOf("SELECT") }
-    var importedPng by remember { mutableStateOf<ImportedPng?>(null) }
+    var selectedColor by remember { mutableIntStateOf(0xFFFFFFFF.toInt()) }
+    var importedPng by remember(project.name) { mutableStateOf(project.image) }
+    var marks by remember(project.name) { mutableStateOf(project.marks) }
+    var previewMark by remember { mutableStateOf<SightMark?>(null) }
     var imageSelected by remember { mutableStateOf(false) }
     var viewportOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportZoom by remember { mutableFloatStateOf(1f) }
+    var textPosition by remember { mutableStateOf<Offset?>(null) }
+    var textValue by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
+    val leaveWorkspace = {
+        onSave(project.copy(image = importedPng, marks = marks))
+        onExit()
+    }
+
+    val exportPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("image/png")
+    ) { uri ->
+        if (uri != null) {
+            val exportImage = importedPng
+            val exportMarks = marks
+            scope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) {
+                        renderSightPng(exportImage, exportMarks)
+                    }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                            ?: error("Could not open the selected export location.")
+                    }
+                    Toast.makeText(context, "Transparent sight PNG exported", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Export failed: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     val pngPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val decoded = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                try {
+                    val decoded = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                        } ?: error("Could not read the selected PNG.")
                     }
-                }
-                if (decoded != null) {
                     val maxDimension = 420f
                     val factor = minOf(
                         1f,
@@ -446,6 +547,8 @@ fun WorkspaceScreen(
                     propertiesOpen = true
                     layersOpen = false
                     toolsOpen = false
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Import failed: ${error.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -458,7 +561,7 @@ fun WorkspaceScreen(
             toolsOpen -> toolsOpen = false
             layersOpen -> layersOpen = false
             propertiesOpen -> propertiesOpen = false
-            else -> onExit()
+            else -> leaveWorkspace()
         }
     }
 
@@ -469,11 +572,17 @@ fun WorkspaceScreen(
                     .border(1.dp, LINE).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ToolbarItem("← HOME", onExit, CYAN)
+                ToolbarItem("← HOME", leaveWorkspace, CYAN)
                 ToolbarDivider()
-                Text(projectName.uppercase(), color = TEXT, fontSize = 11.sp)
+                Text(project.name.uppercase(), color = TEXT, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
                 ToolbarItem("IMPORT PNG", { pngPicker.launch(arrayOf("image/png")) }, CYAN)
+                ToolbarItem("SAVE", {
+                    onSave(project.copy(image = importedPng, marks = marks))
+                }, CYAN)
+                ToolbarItem("EXPORT PNG", {
+                    exportPicker.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.png")
+                }, CYAN)
                 ToolbarItem("${(viewportZoom * 100).roundToInt()}%", {
                     viewportZoom = 1f
                     viewportOffset = Offset.Zero
@@ -496,17 +605,26 @@ fun WorkspaceScreen(
                         image = importedPng,
                         imageSelected = imageSelected,
                         selectedTool = selectedTool,
+                        markColor = selectedColor,
                         viewportOffset = viewportOffset,
                         viewportZoom = viewportZoom,
+                        marks = marks,
+                        previewMark = previewMark,
                         onViewportChange = { offset, zoom ->
                             viewportOffset = offset
                             viewportZoom = zoom
                         },
                         onImageChange = { importedPng = it },
-                        onImageSelected = { imageSelected = it }
+                        onImageSelected = { imageSelected = it },
+                        onMarksChange = { marks = it },
+                        onPreviewChange = { previewMark = it },
+                        onTextPlacement = { position ->
+                            textValue = ""
+                            textPosition = position
+                        }
                     )
                     Text(
-                        "CANVAS / ${if (importedPng == null) "EMPTY" else "PNG OBJECT"}",
+                        "CANVAS / ${if (importedPng == null && marks.isEmpty()) "EMPTY" else "SIGHT"}",
                         color = MUTED,
                         fontSize = 9.sp,
                         modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
@@ -524,9 +642,9 @@ fun WorkspaceScreen(
                     ) {
                         Text("PROPERTIES", color = CYAN, fontSize = 12.sp)
                         Spacer(Modifier.height(18.dp))
-                        if (importedPng == null) {
+                        if (importedPng == null || !imageSelected) {
                             Text("NO SELECTION", color = MUTED, fontSize = 10.sp)
-                            Text("Import a transparent PNG to begin.", color = MUTED, fontSize = 11.sp)
+                            Text("Select an image layer to transform it.", color = MUTED, fontSize = 11.sp)
                         } else {
                             val item = importedPng!!
                             Text("PNG IMAGE", color = TEXT, fontSize = 11.sp)
@@ -563,7 +681,7 @@ fun WorkspaceScreen(
             ) {
                 Text("SCOPED", color = CYAN, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 12.dp))
                 Spacer(Modifier.weight(1f))
-                Text("${selectedTool}  /  ${if (importedPng == null) "NO OBJECTS" else "1 IMAGE LAYER"}",
+                Text("$selectedTool  /  ${listOfNotNull(importedPng).size + marks.size} OBJECTS",
                     color = MUTED, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 12.dp))
             }
         }
@@ -586,16 +704,94 @@ fun WorkspaceScreen(
                             modifier = Modifier.fillMaxWidth().clickable { selectedTool = tool }.padding(vertical = 12.dp)
                         )
                     }
-                    Text("SELECT moves image objects. HAND pans the viewport.", color = MUTED, fontSize = 9.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text("INK", color = MUTED, fontSize = 9.sp)
+                    Row(
+                        Modifier.padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        listOf(
+                            0xFFFFFFFF.toInt(),
+                            0xFFFF4B4B.toInt(),
+                            0xFF63FF8A.toInt(),
+                            0xFFFFD75E.toInt()
+                        ).forEach { color ->
+                            Box(
+                                Modifier
+                                    .size(22.dp)
+                                    .background(Color(color), RoundedCornerShape(50))
+                                    .border(
+                                        if (selectedColor == color) 2.dp else 1.dp,
+                                        if (selectedColor == color) CYAN else LINE,
+                                        RoundedCornerShape(50)
+                                    )
+                                    .clickable { selectedColor = color }
+                            )
+                        }
+                    }
+                    Text("Drag to draw. Select moves images; Hand pans and zooms.", color = MUTED, fontSize = 9.sp)
                 }
             } else {
                 Column(Modifier.width(210.dp).fillMaxHeight().background(PANEL).border(1.dp, LINE).padding(14.dp)) {
                     Text("LAYER STRUCTURE", color = CYAN, fontSize = 12.sp)
                     Spacer(Modifier.height(18.dp))
-                    if (importedPng == null) Text("No objects in this project.", color = MUTED, fontSize = 11.sp)
-                    else Text("▧  Imported PNG", color = TEXT, fontSize = 11.sp)
+                    if (importedPng == null && marks.isEmpty()) {
+                        Text("No objects in this project.", color = MUTED, fontSize = 11.sp)
+                    } else {
+                        importedPng?.let {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("▧  Imported PNG", color = TEXT, fontSize = 10.sp, modifier = Modifier.weight(1f).clickable { imageSelected = true })
+                                Text("×", color = MUTED, modifier = Modifier.clickable { importedPng = null; imageSelected = false }.padding(6.dp))
+                            }
+                        }
+                        marks.forEachIndexed { index, mark ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    "${mark.type} ${index + 1}",
+                                    color = TEXT,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.weight(1f).padding(vertical = 7.dp)
+                                )
+                                Text("×", color = MUTED, modifier = Modifier.clickable {
+                                    marks = marks.toMutableList().also { it.removeAt(index) }
+                                }.padding(6.dp))
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        if (textPosition != null) {
+            AlertDialog(
+                onDismissRequest = { textPosition = null },
+                title = { Text("Add sight label") },
+                text = {
+                    OutlinedTextField(
+                        value = textValue,
+                        onValueChange = { textValue = it },
+                        singleLine = true,
+                        label = { Text("Text") }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        if (textValue.isNotBlank()) {
+                            marks = marks + SightMark(
+                                type = "TEXT",
+                                points = listOf(textPosition!!),
+                                color = selectedColor,
+                                text = textValue,
+                                strokeWidth = 18f
+                            )
+                        }
+                        textPosition = null
+                    }) { Text("ADD") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { textPosition = null }) { Text("CANCEL") }
+                }
+            )
         }
     }
 }
@@ -606,49 +802,112 @@ private fun EditorCanvas(
     image: ImportedPng?,
     imageSelected: Boolean,
     selectedTool: String,
+    markColor: Int,
     viewportOffset: Offset,
     viewportZoom: Float,
+    marks: List<SightMark>,
+    previewMark: SightMark?,
     onViewportChange: (Offset, Float) -> Unit,
     onImageChange: (ImportedPng?) -> Unit,
-    onImageSelected: (Boolean) -> Unit
+    onImageSelected: (Boolean) -> Unit,
+    onMarksChange: (List<SightMark>) -> Unit,
+    onPreviewChange: (SightMark?) -> Unit,
+    onTextPlacement: (Offset) -> Unit
 ) {
     val currentImage by rememberUpdatedState(image)
     val currentImageSelected by rememberUpdatedState(imageSelected)
     val currentTool by rememberUpdatedState(selectedTool)
+    val currentColor by rememberUpdatedState(markColor)
     val currentViewportOffset by rememberUpdatedState(viewportOffset)
     val currentViewportZoom by rememberUpdatedState(viewportZoom)
+    val currentMarks by rememberUpdatedState(marks)
     val currentOnImageChange by rememberUpdatedState(onImageChange)
     val currentOnImageSelected by rememberUpdatedState(onImageSelected)
     val currentOnViewportChange by rememberUpdatedState(onViewportChange)
+    val currentOnMarksChange by rememberUpdatedState(onMarksChange)
+    val currentOnPreviewChange by rememberUpdatedState(onPreviewChange)
+    val currentOnTextPlacement by rememberUpdatedState(onTextPlacement)
 
     Canvas(
         modifier = modifier
             .background(Color(0xFF080C11))
-            .pointerInput(Unit) {
-                detectTapGestures { tap ->
-                    val activeImage = currentImage
-                    val canvasCenter = Offset(size.width / 2f, size.height / 2f)
-                    val canvasPoint = (tap - canvasCenter - currentViewportOffset) / currentViewportZoom
-                    val hit = activeImage != null &&
-                        canvasPoint.x >= activeImage.x && canvasPoint.x <= activeImage.x + activeImage.width &&
-                        canvasPoint.y >= activeImage.y && canvasPoint.y <= activeImage.y + activeImage.height
-                    currentOnImageSelected(hit && currentTool == "SELECT")
-                }
-            }
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, zoomChange, _ ->
-                    val activeImage = currentImage
-                    if (currentTool == "SELECT" && currentImageSelected && activeImage != null && zoomChange == 1f) {
-                        currentOnImageChange(activeImage.copy(
-                            x = activeImage.x + pan.x / currentViewportZoom,
-                            y = activeImage.y + pan.y / currentViewportZoom
-                        ))
-                    } else {
-                        currentOnViewportChange(
-                            currentViewportOffset + pan,
-                            (currentViewportZoom * zoomChange).coerceIn(0.2f, 5f)
-                        )
+            .pointerInput(selectedTool) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val origin = Offset(size.width / 2f, size.height / 2f)
+                    fun worldPoint(position: Offset): Offset =
+                        (position - origin - currentViewportOffset) / currentViewportZoom
+
+                    val start = worldPoint(down.position)
+                    val activeTool = currentTool
+                    val startImage = currentImage
+                    var movingImage = startImage
+                    val hitImage = startImage != null &&
+                        start.x >= startImage.x && start.x <= startImage.x + startImage.width &&
+                        start.y >= startImage.y && start.y <= startImage.y + startImage.height
+                    val drawingTool = activeTool in setOf("PEN", "LINE", "RECTANGLE", "ELLIPSE")
+                    var previous = down.position
+                    var lastWorld = start
+                    var points = listOf(start)
+                    var previousSpan = 0f
+                    var moved = false
+
+                    if (activeTool == "SELECT") currentOnImageSelected(hitImage)
+                    if (activeTool == "TEXT") {
+                        currentOnTextPlacement(start)
+                    } else if (drawingTool) {
+                        currentOnPreviewChange(SightMark(activeTool, points, currentColor))
                     }
+
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Main)
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val delta = change.position - previous
+                        val world = worldPoint(change.position)
+
+                        if (pressed.size > 1) {
+                            val centroid = pressed.map { it.position }.reduce { a, b -> a + b } / pressed.size.toFloat()
+                            val span = pressed.map { (it.position - centroid).getDistance() }.average().toFloat() * 2f
+                            val zoomFactor = if (previousSpan > 0f && span > 0f) span / previousSpan else 1f
+                            currentOnViewportChange(
+                                currentViewportOffset + (centroid - previous),
+                                (currentViewportZoom * zoomFactor).coerceIn(0.2f, 5f)
+                            )
+                            previousSpan = span
+                        } else {
+                            if (delta.getDistance() > 0f) moved = true
+                            when (activeTool) {
+                                "HAND" -> currentOnViewportChange(currentViewportOffset + delta, currentViewportZoom)
+                                "SELECT" -> {
+                                    if (hitImage && currentImageSelected) {
+                                        movingImage?.let { activeImage ->
+                                            val updated = activeImage.copy(
+                                                x = activeImage.x + (world.x - lastWorld.x),
+                                                y = activeImage.y + (world.y - lastWorld.y)
+                                            )
+                                            movingImage = updated
+                                            currentOnImageChange(updated)
+                                        }
+                                    }
+                                }
+                                else -> if (drawingTool) {
+                                    points = if (activeTool == "PEN") points + world else listOf(start, world)
+                                    currentOnPreviewChange(SightMark(activeTool, points, currentColor))
+                                }
+                            }
+                            previousSpan = 0f
+                        }
+                        lastWorld = world
+                        previous = change.position
+                        change.consume()
+                    }
+
+                    if (drawingTool && (moved || activeTool == "PEN")) {
+                        currentOnMarksChange(currentMarks + SightMark(activeTool, points, currentColor))
+                    }
+                    currentOnPreviewChange(null)
                 }
             }
     ) {
@@ -686,25 +945,64 @@ private fun EditorCanvas(
             }
         }
 
-        if (image != null) {
-            val left = size.width / 2f + viewportOffset.x + image.x * viewportZoom
-            val top = size.height / 2f + viewportOffset.y + image.y * viewportZoom
-            val width = image.width * viewportZoom
-            val height = image.height * viewportZoom
-            drawImage(
-                image = image.bitmap,
-                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
-                dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1))
-            )
-            if (selectedTool == "SELECT" && imageSelected) {
-                drawRect(
-                    color = CYAN,
-                    topLeft = Offset(left, top),
-                    size = androidx.compose.ui.geometry.Size(width, height),
-                    style = Stroke(width = 1.5f)
-                )
+        fun screen(point: Offset) =
+            Offset(size.width / 2f, size.height / 2f) + viewportOffset + point * viewportZoom
+
+        fun drawMark(mark: SightMark) {
+            val color = Color(mark.color)
+            val stroke = mark.strokeWidth * viewportZoom
+            val points = mark.points.map(::screen)
+            when (mark.type) {
+                "PEN", "LINE" -> {
+                    if (mark.type == "PEN" && points.size == 1) {
+                        drawCircle(color, radius = stroke / 2f, center = points.first())
+                    }
+                    points.zipWithNext().forEach { (from, to) ->
+                        drawLine(color, from, to, strokeWidth = stroke)
+                    }
+                }
+                "RECTANGLE" -> if (points.size >= 2) {
+                    val a = points.first()
+                    val b = points.last()
+                    drawRect(color, Offset(minOf(a.x, b.x), minOf(a.y, b.y)),
+                        androidx.compose.ui.geometry.Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y)),
+                        style = Stroke(stroke))
+                }
+                "ELLIPSE" -> if (points.size >= 2) {
+                    val a = points.first()
+                    val b = points.last()
+                    drawOval(color, Offset(minOf(a.x, b.x), minOf(a.y, b.y)),
+                        androidx.compose.ui.geometry.Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y)),
+                        style = Stroke(stroke))
+                }
+                "TEXT" -> points.firstOrNull()?.let { point ->
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawText(
+                            mark.text,
+                            point.x,
+                            point.y,
+                            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                this.color = mark.color
+                                textSize = mark.strokeWidth * viewportZoom
+                            }
+                        )
+                    }
+                }
             }
         }
+
+        if (image != null) {
+            val topLeft = screen(Offset(image.x, image.y))
+            val width = image.width * viewportZoom
+            val height = image.height * viewportZoom
+            drawImage(image.bitmap, IntOffset(topLeft.x.roundToInt(), topLeft.y.roundToInt()),
+                IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1)))
+            if (selectedTool == "SELECT" && imageSelected) {
+                drawRect(CYAN, topLeft, androidx.compose.ui.geometry.Size(width, height), style = Stroke(1.5f))
+            }
+        }
+        marks.forEach(::drawMark)
+        previewMark?.let(::drawMark)
     }
 }
 
