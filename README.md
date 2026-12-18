@@ -9,14 +9,18 @@ Native Android graphics-editor project built with Kotlin and Jetpack Compose.
 - Checkerboard canvas background to make transparency visible
 - PNG import through Android's document picker (`image/png`)
 - PNG decoding with alpha transparency preserved
-- Image selection and drag movement
-- Canvas pan and pinch zoom
-- Image resizing controls in the Properties drawer
-- Basic image-layer listing and image removal
+- Image selection, drag movement, and resizing
+- Pan and pinch zoom
+- Pen, line, rectangle, ellipse, and text tools with white, red, green, and yellow ink
+- Layer listing and removal
+- Saved project library; projects and embedded image data persist in the app's private storage
+- Transparent 1024 × 1024 PNG export through Android's document picker
 
-## Current limitations
+## Project and game workflow
 
-This is an early editor milestone. Project persistence, vector drawing tools, rotation, multiple image layers, undo/redo, and export are not implemented yet. Imported images currently remain in memory for the active workspace session and are not saved into a project file.
+Create a named project, edit it, and use **SAVE** to keep an editable project on the device. Saved projects appear in the Home screen's project list. Use **EXPORT PNG** to create a transparent, centered 1024 × 1024 image that can be copied to another device or used in software that accepts custom sight images.
+
+The project has no documented War Thunder Mobile import interface to target. Scoped does not modify game files, inject an overlay, or bypass game protections; whether the exported PNG can be loaded in-game depends on an officially supported import method for the game and platform. Project files are currently app-private and are not independently exported.
 
 ## Build configuration
 
