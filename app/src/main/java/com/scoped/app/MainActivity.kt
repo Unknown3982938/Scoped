@@ -533,7 +533,7 @@ internal data class ImportedPng(
 )
 
 @Composable
-fun WorkspaceScreen(
+internal fun WorkspaceScreen(
     project: SightProject,
     onSave: (SightProject) -> Unit,
     onExit: () -> Unit
