@@ -543,6 +543,7 @@ internal fun WorkspaceScreen(
     var propertiesOpen by remember { mutableStateOf(false) }
     var selectedTool by remember { mutableStateOf("SELECT") }
     var selectedColor by remember { mutableIntStateOf(0xFFFFFFFF.toInt()) }
+    var orthographicGuide by remember { mutableStateOf(true) }
     var importedPng by remember(project.name) { mutableStateOf(project.image) }
     var marks by remember(project.name) { mutableStateOf(project.marks) }
     var previewMark by remember { mutableStateOf<SightMark?>(null) }
@@ -732,6 +733,9 @@ internal fun WorkspaceScreen(
                 ToolbarItem("EXPORT PNG", {
                     exportPicker.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.png")
                 }, CYAN)
+                ToolbarItem(if (orthographicGuide) "ORTHO ON" else "ORTHO OFF", {
+                    orthographicGuide = !orthographicGuide
+                })
                 ToolbarItem(if (overlayActive) "STOP OVERLAY" else "OVERLAY", toggleOverlay, CYAN)
                 ToolbarItem("${(viewportZoom * 100).roundToInt()}%", {
                     viewportZoom = 1f
@@ -756,6 +760,7 @@ internal fun WorkspaceScreen(
                         imageSelected = imageSelected,
                         selectedTool = selectedTool,
                         markColor = selectedColor,
+                        orthographicGuide = orthographicGuide,
                         viewportOffset = viewportOffset,
                         viewportZoom = viewportZoom,
                         marks = marks,
@@ -1014,6 +1019,7 @@ private fun EditorCanvas(
     imageSelected: Boolean,
     selectedTool: String,
     markColor: Int,
+    orthographicGuide: Boolean,
     viewportOffset: Offset,
     viewportZoom: Float,
     marks: List<SightMark>,
@@ -1029,6 +1035,7 @@ private fun EditorCanvas(
     val currentImageSelected by rememberUpdatedState(imageSelected)
     val currentTool by rememberUpdatedState(selectedTool)
     val currentColor by rememberUpdatedState(markColor)
+    val currentOrthographicGuide by rememberUpdatedState(orthographicGuide)
     val currentViewportOffset by rememberUpdatedState(viewportOffset)
     val currentViewportZoom by rememberUpdatedState(viewportZoom)
     val currentMarks by rememberUpdatedState(marks)
@@ -1104,7 +1111,16 @@ private fun EditorCanvas(
                                     }
                                 }
                                 else -> if (drawingTool) {
-                                    points = if (activeTool == "PEN") points + world else listOf(start, world)
+                                    val drawPoint = if (activeTool == "LINE" && currentOrthographicGuide) {
+                                        val dx = world.x - start.x
+                                        val dy = world.y - start.y
+                                        if (kotlin.math.abs(dx) >= kotlin.math.abs(dy)) {
+                                            Offset(world.x, start.y)
+                                        } else {
+                                            Offset(start.x, world.y)
+                                        }
+                                    } else world
+                                    points = if (activeTool == "PEN") points + drawPoint else listOf(start, drawPoint)
                                     currentOnPreviewChange(SightMark(activeTool, points, currentColor))
                                 }
                             }
@@ -1154,6 +1170,15 @@ private fun EditorCanvas(
                 drawLine(Color(0x183B6579), Offset(0f, gy), Offset(size.width, gy), 0.7f)
                 gy += gridSpacing
             }
+        }
+
+        if (orthographicGuide) {
+            val center = Offset(size.width / 2f, size.height / 2f) + viewportOffset
+            val radius = 20.dp.toPx()
+            val guide = Color(0x7449C8E8)
+            drawLine(guide, Offset(center.x - radius, center.y), Offset(center.x + radius, center.y), 1.dp.toPx())
+            drawLine(guide, Offset(center.x, center.y - radius), Offset(center.x, center.y + radius), 1.dp.toPx())
+            drawCircle(guide, radius = 2.dp.toPx(), center = center)
         }
 
         fun screen(point: Offset) =
