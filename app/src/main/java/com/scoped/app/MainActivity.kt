@@ -2,6 +2,21 @@
 package com.scoped.app
 
 import android.os.Bundle
+import android.graphics.BitmapFactory
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -377,6 +392,14 @@ fun HomeAction(
 
 // WORKSPACE ENVIRONMENT
 
+private data class ImportedPng(
+    val bitmap: ImageBitmap,
+    val x: Float,
+    val y: Float,
+    val width: Float,
+    val height: Float
+)
+
 @Composable
 fun WorkspaceScreen(
     projectName: String,
@@ -385,6 +408,48 @@ fun WorkspaceScreen(
     var toolsOpen by remember { mutableStateOf(false) }
     var layersOpen by remember { mutableStateOf(false) }
     var propertiesOpen by remember { mutableStateOf(false) }
+    var selectedTool by remember { mutableStateOf("SELECT") }
+    var importedPng by remember { mutableStateOf<ImportedPng?>(null) }
+    var imageSelected by remember { mutableStateOf(false) }
+    var viewportOffset by remember { mutableStateOf(Offset.Zero) }
+    var viewportZoom by remember { mutableFloatStateOf(1f) }
+    val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    val pngPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val decoded = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                }
+                if (decoded != null) {
+                    val maxDimension = 420f
+                    val factor = minOf(
+                        1f,
+                        maxDimension / maxOf(decoded.width, decoded.height).toFloat()
+                    )
+                    val width = decoded.width * factor
+                    val height = decoded.height * factor
+                    importedPng = ImportedPng(
+                        bitmap = decoded,
+                        x = -width / 2f,
+                        y = -height / 2f,
+                        width = width,
+                        height = height
+                    )
+                    imageSelected = true
+                    selectedTool = "SELECT"
+                    propertiesOpen = true
+                    layersOpen = false
+                    toolsOpen = false
+                }
+            }
+        }
+    }
 
     ImmersiveMode(true)
 
@@ -397,56 +462,54 @@ fun WorkspaceScreen(
         }
     }
 
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(BG)
-    ) {
+    Box(Modifier.fillMaxSize().background(BG)) {
         Column(Modifier.fillMaxSize()) {
-            WorkspaceToolbar(
-                projectName = projectName,
-                onHome = onExit,
-                onTools = {
+            Row(
+                Modifier.fillMaxWidth().height(56.dp).background(PANEL)
+                    .border(1.dp, LINE).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ToolbarItem("← HOME", onExit, CYAN)
+                ToolbarDivider()
+                Text(projectName.uppercase(), color = TEXT, fontSize = 11.sp)
+                Spacer(Modifier.weight(1f))
+                ToolbarItem("IMPORT PNG", { pngPicker.launch(arrayOf("image/png")) }, CYAN)
+                ToolbarItem("${(viewportZoom * 100).roundToInt()}%", {
+                    viewportZoom = 1f
+                    viewportOffset = Offset.Zero
+                })
+                ToolbarItem("TOOLS", {
                     toolsOpen = !toolsOpen
                     layersOpen = false
-                },
-                onLayers = {
+                })
+                ToolbarItem("LAYERS", {
                     layersOpen = !layersOpen
                     toolsOpen = false
-                },
-                onProperties = {
-                    propertiesOpen = !propertiesOpen
-                }
-            )
+                })
+                ToolbarItem("PROPERTIES", { propertiesOpen = !propertiesOpen })
+            }
 
-            Row(
-                Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            ) {
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
-                    CanvasWorkspace(Modifier.fillMaxSize())
-
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                Box(Modifier.weight(1f).fillMaxHeight()) {
+                    EditorCanvas(
+                        modifier = Modifier.fillMaxSize(),
+                        image = importedPng,
+                        imageSelected = imageSelected,
+                        selectedTool = selectedTool,
+                        viewportOffset = viewportOffset,
+                        viewportZoom = viewportZoom,
+                        onViewportChange = { offset, zoom ->
+                            viewportOffset = offset
+                            viewportZoom = zoom
+                        },
+                        onImageChange = { importedPng = it },
+                        onImageSelected = { imageSelected = it }
+                    )
                     Text(
-                        "CANVAS  /  001",
+                        "CANVAS / ${if (importedPng == null) "EMPTY" else "PNG OBJECT"}",
                         color = MUTED,
                         fontSize = 9.sp,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(12.dp)
-                    )
-
-                    Text(
-                        "100%",
-                        color = CYAN,
-                        fontSize = 10.sp,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(12.dp)
+                        modifier = Modifier.align(Alignment.TopStart).padding(12.dp)
                     )
                 }
 
@@ -455,33 +518,53 @@ fun WorkspaceScreen(
                     enter = slideInHorizontally { it } + fadeIn(),
                     exit = slideOutHorizontally { it } + fadeOut()
                 ) {
-                    PropertiesDrawer()
+                    Column(
+                        Modifier.width(230.dp).fillMaxHeight().background(PANEL)
+                            .border(1.dp, LINE).padding(14.dp)
+                    ) {
+                        Text("PROPERTIES", color = CYAN, fontSize = 12.sp)
+                        Spacer(Modifier.height(18.dp))
+                        if (importedPng == null) {
+                            Text("NO SELECTION", color = MUTED, fontSize = 10.sp)
+                            Text("Import a transparent PNG to begin.", color = MUTED, fontSize = 11.sp)
+                        } else {
+                            val item = importedPng!!
+                            Text("PNG IMAGE", color = TEXT, fontSize = 11.sp)
+                            Spacer(Modifier.height(14.dp))
+                            PropertyLine("WIDTH", "${item.width.roundToInt()} px")
+                            PropertyLine("HEIGHT", "${item.height.roundToInt()} px")
+                            Spacer(Modifier.height(14.dp))
+                            Text("TRANSFORM", color = MUTED, fontSize = 10.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Button(onClick = {
+                                    importedPng = item.copy(width = item.width * 0.9f, height = item.height * 0.9f)
+                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("−10%") }
+                                Button(onClick = {
+                                    importedPng = item.copy(width = item.width * 1.1f, height = item.height * 1.1f)
+                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("+10%") }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            TextButton(onClick = {
+                                val ratio = item.bitmap.width.toFloat() / item.bitmap.height.toFloat()
+                                val width = minOf(420f, maxOf(item.bitmap.width, item.bitmap.height).toFloat())
+                                val normalizedWidth = if (item.bitmap.width >= item.bitmap.height) width else width * ratio
+                                val normalizedHeight = normalizedWidth / ratio
+                                importedPng = item.copy(width = normalizedWidth, height = normalizedHeight)
+                            }) { Text("RESET SIZE") }
+                            TextButton(onClick = { importedPng = null; imageSelected = false }) { Text("REMOVE IMAGE", color = Color(0xFFFF8A8A)) }
+                        }
+                    }
                 }
             }
 
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .height(27.dp)
-                    .background(PANEL)
-                    .border(1.dp, LINE),
+                Modifier.fillMaxWidth().height(27.dp).background(PANEL).border(1.dp, LINE),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "SCOPED",
-                    color = CYAN,
-                    fontSize = 9.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
-
+                Text("SCOPED", color = CYAN, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 12.dp))
                 Spacer(Modifier.weight(1f))
-
-                Text(
-                    "READY  /  $projectName",
-                    color = MUTED,
-                    fontSize = 9.sp,
-                    modifier = Modifier.padding(horizontal = 12.dp)
-                )
+                Text("${selectedTool}  /  ${if (importedPng == null) "NO OBJECTS" else "1 IMAGE LAYER"}",
+                    color = MUTED, fontSize = 9.sp, modifier = Modifier.padding(horizontal = 12.dp))
             }
         }
 
@@ -489,44 +572,139 @@ fun WorkspaceScreen(
             visible = toolsOpen || layersOpen,
             enter = slideInHorizontally { -it } + fadeIn(),
             exit = slideOutHorizontally { -it } + fadeOut(),
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 58.dp)
-                .zIndex(2f)
+            modifier = Modifier.align(Alignment.TopStart).padding(top = 56.dp).zIndex(2f)
         ) {
             if (toolsOpen) {
-                ToolsDrawer()
+                Column(Modifier.width(185.dp).fillMaxHeight().background(PANEL).border(1.dp, LINE).padding(14.dp)) {
+                    Text("TOOLKIT", color = CYAN, fontSize = 12.sp)
+                    Spacer(Modifier.height(16.dp))
+                    listOf("SELECT", "HAND", "PEN", "LINE", "RECTANGLE", "ELLIPSE", "TEXT").forEach { tool ->
+                        Text(
+                            (if (selectedTool == tool) "●  " else "   ") + tool,
+                            color = if (selectedTool == tool) CYAN else MUTED,
+                            fontSize = 11.sp,
+                            modifier = Modifier.fillMaxWidth().clickable { selectedTool = tool }.padding(vertical = 12.dp)
+                        )
+                    }
+                    Text("SELECT moves image objects. HAND pans the viewport.", color = MUTED, fontSize = 9.sp)
+                }
             } else {
-                LayersDrawer()
+                Column(Modifier.width(210.dp).fillMaxHeight().background(PANEL).border(1.dp, LINE).padding(14.dp)) {
+                    Text("LAYER STRUCTURE", color = CYAN, fontSize = 12.sp)
+                    Spacer(Modifier.height(18.dp))
+                    if (importedPng == null) Text("No objects in this project.", color = MUTED, fontSize = 11.sp)
+                    else Text("▧  Imported PNG", color = TEXT, fontSize = 11.sp)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorCanvas(
+    modifier: Modifier,
+    image: ImportedPng?,
+    imageSelected: Boolean,
+    selectedTool: String,
+    viewportOffset: Offset,
+    viewportZoom: Float,
+    onViewportChange: (Offset, Float) -> Unit,
+    onImageChange: (ImportedPng?) -> Unit,
+    onImageSelected: (Boolean) -> Unit
+) {
+    val currentImage by rememberUpdatedState(image)
+    val currentImageSelected by rememberUpdatedState(imageSelected)
+    val currentTool by rememberUpdatedState(selectedTool)
+    val currentViewportOffset by rememberUpdatedState(viewportOffset)
+    val currentViewportZoom by rememberUpdatedState(viewportZoom)
+    val currentOnImageChange by rememberUpdatedState(onImageChange)
+    val currentOnImageSelected by rememberUpdatedState(onImageSelected)
+    val currentOnViewportChange by rememberUpdatedState(onViewportChange)
+
+    Canvas(
+        modifier = modifier
+            .background(Color(0xFF080C11))
+            .pointerInput(Unit) {
+                detectTapGestures { tap ->
+                    val activeImage = currentImage
+                    val canvasCenter = Offset(size.width / 2f, size.height / 2f)
+                    val canvasPoint = (tap - canvasCenter - currentViewportOffset) / currentViewportZoom
+                    val hit = activeImage != null &&
+                        canvasPoint.x >= activeImage.x && canvasPoint.x <= activeImage.x + activeImage.width &&
+                        canvasPoint.y >= activeImage.y && canvasPoint.y <= activeImage.y + activeImage.height
+                    currentOnImageSelected(hit && currentTool == "SELECT")
+                }
+            }
+            .pointerInput(Unit) {
+                detectTransformGestures { _, pan, zoomChange, _ ->
+                    val activeImage = currentImage
+                    if (currentTool == "SELECT" && currentImageSelected && activeImage != null && zoomChange == 1f) {
+                        currentOnImageChange(activeImage.copy(
+                            x = activeImage.x + pan.x / currentViewportZoom,
+                            y = activeImage.y + pan.y / currentViewportZoom
+                        ))
+                    } else {
+                        currentOnViewportChange(
+                            currentViewportOffset + pan,
+                            (currentViewportZoom * zoomChange).coerceIn(0.2f, 5f)
+                        )
+                    }
+                }
+            }
+    ) {
+        // Checkerboard makes transparent pixels visibly distinct from opaque pixels.
+        val cell = 18.dp.toPx()
+        val light = Color(0xFF202A34)
+        val dark = Color(0xFF151D26)
+        var row = 0
+        var y = 0f
+        while (y < size.height) {
+            var col = 0
+            var x = 0f
+            while (x < size.width) {
+                drawRect(if ((row + col) % 2 == 0) light else dark, Offset(x, y), androidx.compose.ui.geometry.Size(cell, cell))
+                x += cell
+                col++
+            }
+            y += cell
+            row++
+        }
+
+        val gridSpacing = 30.dp.toPx() * viewportZoom
+        if (gridSpacing >= 8f) {
+            val startX = ((viewportOffset.x % gridSpacing) + gridSpacing) % gridSpacing
+            val startY = ((viewportOffset.y % gridSpacing) + gridSpacing) % gridSpacing
+            var gx = startX
+            while (gx < size.width) {
+                drawLine(Color(0x183B6579), Offset(gx, 0f), Offset(gx, size.height), 0.7f)
+                gx += gridSpacing
+            }
+            var gy = startY
+            while (gy < size.height) {
+                drawLine(Color(0x183B6579), Offset(0f, gy), Offset(size.width, gy), 0.7f)
+                gy += gridSpacing
             }
         }
 
-        // Swipe from the left edge toward the right to leave the editor.
-        Box(
-            Modifier
-                .align(Alignment.CenterStart)
-                .width(24.dp)
-                .fillMaxHeight()
-                .zIndex(3f)
-                .pointerInput(Unit) {
-                    var distance = 0f
-
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { _, amount ->
-                            distance += amount
-                        },
-                        onDragEnd = {
-                            if (distance > 110f) {
-                                onExit()
-                            }
-                            distance = 0f
-                        },
-                        onDragCancel = {
-                            distance = 0f
-                        }
-                    )
-                }
-        )
+        if (image != null) {
+            val left = size.width / 2f + viewportOffset.x + image.x * viewportZoom
+            val top = size.height / 2f + viewportOffset.y + image.y * viewportZoom
+            val width = image.width * viewportZoom
+            val height = image.height * viewportZoom
+            drawImage(
+                image = image.bitmap,
+                dstOffset = IntOffset(left.roundToInt(), top.roundToInt()),
+                dstSize = IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1))
+            )
+            if (selectedTool == "SELECT" && imageSelected) {
+                drawRect(
+                    color = CYAN,
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(width, height),
+                    style = Stroke(width = 1.5f)
+                )
+            }
+        }
     }
 }
 
