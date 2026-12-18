@@ -521,7 +521,7 @@ fun WorkspaceScreen(
                             }
                             distance = 0f
                         },
-                        onHorizontalDragCancel = {
+                        onDragCancel = {
                             distance = 0f
                         }
                     )
