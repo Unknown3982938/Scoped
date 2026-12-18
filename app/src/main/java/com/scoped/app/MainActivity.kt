@@ -2,17 +2,24 @@
 package com.scoped.app
 
 import android.os.Bundle
-import android.graphics.BitmapFactory
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import android.graphics.Paint
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextOverflow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -30,8 +37,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,6 +52,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -98,6 +109,30 @@ fun ScopedApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val projectDirectory = remember(context) { java.io.File(context.filesDir, "projects") }
     val scope = rememberCoroutineScope()
+    val projectImport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                try {
+                    val imported = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { stream ->
+                            ProjectStore.decode(stream)
+                        } ?: error("Could not read the selected project.")
+                    }
+                    val projects = withContext(Dispatchers.IO) {
+                        ProjectStore.save(projectDirectory, imported)
+                        ProjectStore.list(projectDirectory)
+                    }
+                    savedProjects = projects
+                    activeProject = imported
+                    inWorkspace = true
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Project import failed: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
 
     LaunchedEffect(projectDirectory) {
         savedProjects = withContext(Dispatchers.IO) {
@@ -128,6 +163,7 @@ fun ScopedApp() {
                 inWorkspace = true
             },
             projects = savedProjects,
+            onImport = { projectImport.launch(arrayOf("*/*")) },
             onOpen = { name ->
                 scope.launch {
                     try {
@@ -220,17 +256,19 @@ fun AmbientBackground(modifier: Modifier = Modifier) {
 fun HomeScreen(
     onCreate: (String) -> Unit,
     projects: List<String>,
+    onImport: () -> Unit,
     onOpen: (String) -> Unit
 ) {
     var section by remember { mutableStateOf("OVERVIEW") }
     var showCreateDialog by remember { mutableStateOf(false) }
     var newProjectName by remember { mutableStateOf("") }
 
-    Box(
+    BoxWithConstraints(
         Modifier
             .fillMaxSize()
             .background(BG)
     ) {
+        val compact = maxWidth < 600.dp
         AmbientBackground(Modifier.fillMaxSize())
 
         Column(Modifier.fillMaxSize()) {
@@ -240,31 +278,32 @@ fun HomeScreen(
                     .height(64.dp)
                     .background(PANEL)
                     .border(1.dp, LINE)
-                    .padding(horizontal = 24.dp),
+                    .padding(horizontal = if (compact) 14.dp else 24.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("S/", color = CYAN, fontSize = 27.sp)
+                Text("S/", color = CYAN, fontSize = if (compact) 22.sp else 27.sp)
                 Spacer(Modifier.width(12.dp))
-                Text("SCOPED", color = TEXT, fontSize = 21.sp)
+                Text("SCOPED", color = TEXT, fontSize = if (compact) 18.sp else 21.sp)
                 Spacer(Modifier.weight(1f))
                 Text("GRAPHICS SYSTEM", color = MUTED, fontSize = 10.sp)
             }
 
             Row(
                 Modifier
-                    .fillMaxSize()
-                    .padding(22.dp),
-                horizontalArrangement = Arrangement.spacedBy(22.dp)
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(if (compact) 12.dp else 22.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 22.dp)
             ) {
                 Column(
                     Modifier
-                        .width(175.dp)
+                        .width(if (compact) 100.dp else 175.dp)
                         .fillMaxHeight()
                 ) {
                     Text(
                         "APPLICATION",
                         color = MUTED,
-                        fontSize = 10.sp
+                        fontSize = if (compact) 9.sp else 10.sp
                     )
 
                     Spacer(Modifier.height(18.dp))
@@ -290,6 +329,7 @@ fun HomeScreen(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .verticalScroll(rememberScrollState())
                         .padding(top = 8.dp)
                 ) {
                     Text(
@@ -307,7 +347,7 @@ fun HomeScreen(
                             else -> "Creative workspace."
                         },
                         color = TEXT,
-                        fontSize = 29.sp
+                        fontSize = if (compact) 21.sp else 29.sp
                     )
 
                     Spacer(Modifier.height(8.dp))
@@ -336,7 +376,25 @@ fun HomeScreen(
                         }
 
                         else -> {
-                            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            if (compact) {
+                                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    HomeAction(
+                                        title = "NEW PROJECT",
+                                        description = "Start with an empty canvas",
+                                        width = 185.dp,
+                                        onClick = {
+                                            newProjectName = ""
+                                            showCreateDialog = true
+                                        }
+                                    )
+                                    HomeAction(
+                                        title = "IMPORT PROJECT",
+                                        description = "Open a .scoped project file",
+                                        width = 185.dp,
+                                        onClick = onImport
+                                    )
+                                }
+                            } else Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 HomeAction(
                                     title = "NEW PROJECT",
                                     description = "Start with an empty canvas",
@@ -344,6 +402,11 @@ fun HomeScreen(
                                         newProjectName = ""
                                         showCreateDialog = true
                                     }
+                                )
+                                HomeAction(
+                                    title = "IMPORT PROJECT",
+                                    description = "Open a .scoped project file",
+                                    onClick = onImport
                                 )
                             }
 
@@ -440,11 +503,12 @@ fun HomeNavItem(
 fun HomeAction(
     title: String,
     description: String,
+    width: androidx.compose.ui.unit.Dp = 210.dp,
     onClick: () -> Unit
 ) {
     Column(
         Modifier
-            .width(210.dp)
+            .width(width)
             .background(PANEL, RoundedCornerShape(7.dp))
             .border(1.dp, LINE, RoundedCornerShape(7.dp))
             .clickable(onClick = onClick)
@@ -487,11 +551,86 @@ fun WorkspaceScreen(
     var viewportZoom by remember { mutableFloatStateOf(1f) }
     var textPosition by remember { mutableStateOf<Offset?>(null) }
     var textValue by remember { mutableStateOf("") }
+    val overlayActive by SightOverlayService.active.collectAsState()
+    var overlayScale by remember { mutableFloatStateOf(0.9f) }
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val leaveWorkspace = {
         onSave(project.copy(image = importedPng, marks = marks))
         onExit()
+    }
+
+    val projectExport = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val snapshot = project.copy(image = importedPng, marks = marks)
+            scope.launch {
+                try {
+                    val bytes = withContext(Dispatchers.IO) { ProjectStore.encode(snapshot) }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                            ?: error("Could not open the selected export location.")
+                    }
+                    Toast.makeText(context, "Editable project exported", Toast.LENGTH_SHORT).show()
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Project export failed: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val overlayPermission = rememberLauncherForActivityResult(StartActivityForResult()) {
+        if (Settings.canDrawOverlays(context)) {
+            Toast.makeText(context, "Permission granted. Tap OVERLAY to start.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val startOverlay: () -> Unit = {
+        if (!Settings.canDrawOverlays(context)) {
+            overlayPermission.launch(
+                Intent(
+                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:${context.packageName}")
+                )
+            )
+        } else {
+            val overlayImage = importedPng
+            val overlayMarks = marks
+            scope.launch {
+                try {
+                    val imageFile = withContext(Dispatchers.IO) {
+                        val file = java.io.File(
+                            context.cacheDir,
+                            "sight-${System.currentTimeMillis()}.png"
+                        )
+                        file.writeBytes(renderSightPng(overlayImage, overlayMarks))
+                        file
+                    }
+                    SightOverlayService.show(context, imageFile, overlayScale)
+                } catch (error: Exception) {
+                    Toast.makeText(context, "Overlay failed: ${error.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    val notificationPermission = rememberLauncherForActivityResult(RequestPermission()) {
+        startOverlay()
+    }
+
+    val toggleOverlay = {
+        if (overlayActive) {
+            SightOverlayService.stop(context)
+        } else if (
+            Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            startOverlay()
+        }
     }
 
     val exportPicker = rememberLauncherForActivityResult(
@@ -525,7 +664,7 @@ fun WorkspaceScreen(
                 try {
                     val decoded = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                            ProjectStore.decodePng(stream)
                         } ?: error("Could not read the selected PNG.")
                     }
                     val maxDimension = 420f
@@ -565,24 +704,35 @@ fun WorkspaceScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(BG)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(BG)) {
+        val compact = maxWidth < 760.dp
         Column(Modifier.fillMaxSize()) {
             Row(
                 Modifier.fillMaxWidth().height(56.dp).background(PANEL)
-                    .border(1.dp, LINE).padding(horizontal = 12.dp),
+                    .border(1.dp, LINE).horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ToolbarItem("← HOME", leaveWorkspace, CYAN)
                 ToolbarDivider()
-                Text(project.name.uppercase(), color = TEXT, fontSize = 11.sp)
-                Spacer(Modifier.weight(1f))
+                Text(
+                    project.name.uppercase(),
+                    color = TEXT,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 130.dp)
+                )
                 ToolbarItem("IMPORT PNG", { pngPicker.launch(arrayOf("image/png")) }, CYAN)
                 ToolbarItem("SAVE", {
                     onSave(project.copy(image = importedPng, marks = marks))
                 }, CYAN)
+                ToolbarItem("PROJECT FILE", {
+                    projectExport.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.scoped")
+                }, CYAN)
                 ToolbarItem("EXPORT PNG", {
                     exportPicker.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.png")
                 }, CYAN)
+                ToolbarItem(if (overlayActive) "STOP OVERLAY" else "OVERLAY", toggleOverlay, CYAN)
                 ToolbarItem("${(viewportZoom * 100).roundToInt()}%", {
                     viewportZoom = 1f
                     viewportOffset = Offset.Zero
@@ -631,46 +781,19 @@ fun WorkspaceScreen(
                     )
                 }
 
-                AnimatedVisibility(
-                    visible = propertiesOpen,
-                    enter = slideInHorizontally { it } + fadeIn(),
-                    exit = slideOutHorizontally { it } + fadeOut()
-                ) {
-                    Column(
-                        Modifier.width(230.dp).fillMaxHeight().background(PANEL)
-                            .border(1.dp, LINE).padding(14.dp)
+                if (!compact) {
+                    AnimatedVisibility(
+                        visible = propertiesOpen,
+                        enter = slideInHorizontally { it } + fadeIn(),
+                        exit = slideOutHorizontally { it } + fadeOut()
                     ) {
-                        Text("PROPERTIES", color = CYAN, fontSize = 12.sp)
-                        Spacer(Modifier.height(18.dp))
-                        if (importedPng == null || !imageSelected) {
-                            Text("NO SELECTION", color = MUTED, fontSize = 10.sp)
-                            Text("Select an image layer to transform it.", color = MUTED, fontSize = 11.sp)
-                        } else {
-                            val item = importedPng!!
-                            Text("PNG IMAGE", color = TEXT, fontSize = 11.sp)
-                            Spacer(Modifier.height(14.dp))
-                            PropertyLine("WIDTH", "${item.width.roundToInt()} px")
-                            PropertyLine("HEIGHT", "${item.height.roundToInt()} px")
-                            Spacer(Modifier.height(14.dp))
-                            Text("TRANSFORM", color = MUTED, fontSize = 10.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Button(onClick = {
-                                    importedPng = item.copy(width = item.width * 0.9f, height = item.height * 0.9f)
-                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("−10%") }
-                                Button(onClick = {
-                                    importedPng = item.copy(width = item.width * 1.1f, height = item.height * 1.1f)
-                                }, contentPadding = PaddingValues(horizontal = 8.dp)) { Text("+10%") }
-                            }
-                            Spacer(Modifier.height(8.dp))
-                            TextButton(onClick = {
-                                val ratio = item.bitmap.width.toFloat() / item.bitmap.height.toFloat()
-                                val width = minOf(420f, maxOf(item.bitmap.width, item.bitmap.height).toFloat())
-                                val normalizedWidth = if (item.bitmap.width >= item.bitmap.height) width else width * ratio
-                                val normalizedHeight = normalizedWidth / ratio
-                                importedPng = item.copy(width = normalizedWidth, height = normalizedHeight)
-                            }) { Text("RESET SIZE") }
-                            TextButton(onClick = { importedPng = null; imageSelected = false }) { Text("REMOVE IMAGE", color = Color(0xFFFF8A8A)) }
-                        }
+                        ImagePropertiesPanel(
+                            image = importedPng,
+                            imageSelected = imageSelected,
+                            onImageChange = { importedPng = it },
+                            onImageSelected = { imageSelected = it },
+                            modifier = Modifier.width(230.dp).fillMaxHeight()
+                        )
                     }
                 }
             }
@@ -686,6 +809,23 @@ fun WorkspaceScreen(
             }
         }
 
+        if (compact) {
+            AnimatedVisibility(
+                visible = propertiesOpen,
+                enter = fadeIn(),
+                exit = fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 27.dp).zIndex(1f)
+            ) {
+                ImagePropertiesPanel(
+                    image = importedPng,
+                    imageSelected = imageSelected,
+                    onImageChange = { importedPng = it },
+                    onImageSelected = { imageSelected = it },
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 210.dp)
+                )
+            }
+        }
+
         AnimatedVisibility(
             visible = toolsOpen || layersOpen,
             enter = slideInHorizontally { -it } + fadeIn(),
@@ -693,7 +833,10 @@ fun WorkspaceScreen(
             modifier = Modifier.align(Alignment.TopStart).padding(top = 56.dp).zIndex(2f)
         ) {
             if (toolsOpen) {
-                Column(Modifier.width(185.dp).fillMaxHeight().background(PANEL).border(1.dp, LINE).padding(14.dp)) {
+                Column(
+                    Modifier.width(if (compact) 155.dp else 185.dp).fillMaxHeight()
+                        .background(PANEL).border(1.dp, LINE).verticalScroll(rememberScrollState()).padding(14.dp)
+                ) {
                     Text("TOOLKIT", color = CYAN, fontSize = 12.sp)
                     Spacer(Modifier.height(16.dp))
                     listOf("SELECT", "HAND", "PEN", "LINE", "RECTANGLE", "ELLIPSE", "TEXT").forEach { tool ->
@@ -730,9 +873,26 @@ fun WorkspaceScreen(
                         }
                     }
                     Text("Drag to draw. Select moves images; Hand pans and zooms.", color = MUTED, fontSize = 9.sp)
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "OVERLAY SIZE  ${(overlayScale * 100).roundToInt()}%",
+                        color = MUTED,
+                        fontSize = 9.sp
+                    )
+                    Slider(
+                        value = overlayScale,
+                        onValueChange = { overlayScale = it },
+                        valueRange = 0.25f..1.5f
+                    )
+                    TextButton(onClick = toggleOverlay) {
+                        Text(if (overlayActive) "STOP OVERLAY" else "ENABLE OVERLAY")
+                    }
                 }
             } else {
-                Column(Modifier.width(210.dp).fillMaxHeight().background(PANEL).border(1.dp, LINE).padding(14.dp)) {
+                Column(
+                    Modifier.width(if (compact) 190.dp else 210.dp).fillMaxHeight()
+                        .background(PANEL).border(1.dp, LINE).verticalScroll(rememberScrollState()).padding(14.dp)
+                ) {
                     Text("LAYER STRUCTURE", color = CYAN, fontSize = 12.sp)
                     Spacer(Modifier.height(18.dp))
                     if (importedPng == null && marks.isEmpty()) {
@@ -792,6 +952,57 @@ fun WorkspaceScreen(
                     TextButton(onClick = { textPosition = null }) { Text("CANCEL") }
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun ImagePropertiesPanel(
+    image: ImportedPng?,
+    imageSelected: Boolean,
+    onImageChange: (ImportedPng?) -> Unit,
+    onImageSelected: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier.background(PANEL).border(1.dp, LINE).verticalScroll(rememberScrollState()).padding(14.dp)
+    ) {
+        Text("PROPERTIES", color = CYAN, fontSize = 12.sp)
+        Spacer(Modifier.height(12.dp))
+        if (image == null || !imageSelected) {
+            Text("NO SELECTION", color = MUTED, fontSize = 10.sp)
+            Text("Select an image layer to transform it.", color = MUTED, fontSize = 11.sp)
+        } else {
+            Text("PNG IMAGE", color = TEXT, fontSize = 11.sp)
+            Spacer(Modifier.height(10.dp))
+            PropertyLine("WIDTH", "${image.width.roundToInt()} px")
+            PropertyLine("HEIGHT", "${image.height.roundToInt()} px")
+            Spacer(Modifier.height(10.dp))
+            Text("TRANSFORM", color = MUTED, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = {
+                        onImageChange(image.copy(width = image.width * 0.9f, height = image.height * 0.9f))
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) { Text("−10%") }
+                Button(
+                    onClick = {
+                        onImageChange(image.copy(width = image.width * 1.1f, height = image.height * 1.1f))
+                    },
+                    contentPadding = PaddingValues(horizontal = 8.dp)
+                ) { Text("+10%") }
+            }
+            TextButton(onClick = {
+                val ratio = image.bitmap.width.toFloat() / image.bitmap.height.toFloat()
+                val width = minOf(420f, maxOf(image.bitmap.width, image.bitmap.height).toFloat())
+                val normalizedWidth = if (image.bitmap.width >= image.bitmap.height) width else width * ratio
+                onImageChange(image.copy(width = normalizedWidth, height = normalizedWidth / ratio))
+            }) { Text("RESET SIZE") }
+            TextButton(onClick = {
+                onImageChange(null)
+                onImageSelected(false)
+            }) { Text("REMOVE IMAGE", color = Color(0xFFFF8A8A)) }
         }
     }
 }

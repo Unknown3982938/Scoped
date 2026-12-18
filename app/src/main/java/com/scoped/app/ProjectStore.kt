@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.InputStream
+import java.io.ByteArrayOutputStream
 import java.security.MessageDigest
 
 internal data class SightMark(
@@ -37,6 +39,20 @@ internal object ProjectStore {
 
     fun save(directory: File, project: SightProject) {
         check(directory.exists() || directory.mkdirs()) { "Could not create project directory." }
+        val projectName = project.name.trim().ifBlank { "Untitled Project" }
+        val fileName = MessageDigest.getInstance("SHA-256")
+            .digest(projectName.toByteArray(Charsets.UTF_8))
+            .joinToString("") { byte -> "%02x".format(byte) }
+        val file = File(directory, "$fileName.scoped")
+        val temporary = File(directory, "${file.name}.tmp")
+        temporary.writeBytes(encode(project.copy(name = projectName)))
+        check(temporary.renameTo(file)) {
+            temporary.delete()
+            "Could not save project."
+        }
+    }
+
+    fun encode(project: SightProject): ByteArray {
         val projectName = project.name.trim().ifBlank { "Untitled Project" }
         val image = project.image
         val json = JSONObject()
@@ -68,29 +84,26 @@ internal object ProjectStore {
                         }))
                 }
             })
-        val fileName = MessageDigest.getInstance("SHA-256")
-            .digest(projectName.toByteArray(Charsets.UTF_8))
-            .joinToString("") { byte -> "%02x".format(byte) }
-        val file = File(directory, "$fileName.scoped")
-        val temporary = File(directory, "${file.name}.tmp")
-        temporary.writeText(json.toString())
-        check(temporary.renameTo(file)) {
-            temporary.delete()
-            "Could not save project."
-        }
+        return json.toString().toByteArray(Charsets.UTF_8)
     }
 
     fun load(directory: File, name: String): SightProject {
         val file = directory.listFiles { item -> item.extension == "scoped" }
             ?.firstOrNull { JSONObject(it.readText()).optString("name") == name }
             ?: error("Project not found.")
-        val json = JSONObject(file.readText())
+        return decode(file.readBytes())
+    }
+
+    fun decode(bytes: ByteArray): SightProject {
+        require(bytes.isNotEmpty() && bytes.size <= 64 * 1024 * 1024) {
+            "Project file is empty or too large."
+        }
+        val json = JSONObject(bytes.toString(Charsets.UTF_8))
         require(json.optInt("version") == VERSION) { "This project version is not supported." }
         val imageJson = json.optJSONObject("image")
         val image = imageJson?.let {
             val bytes = Base64.decode(it.getString("data"), Base64.DEFAULT)
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                ?: error("Could not decode the project image.")
+            val bitmap = decodeBitmap(bytes)
             ImportedPng(
                 bitmap = bitmap.asImageBitmap(),
                 x = it.getDouble("x").toFloat(),
@@ -118,5 +131,36 @@ internal object ProjectStore {
                 )
             }
         )
+    }
+
+    fun decode(input: InputStream): SightProject {
+        return decode(readBounded(input))
+    }
+
+    fun decodePng(input: InputStream): ImageBitmap = decodeBitmap(readBounded(input)).asImageBitmap()
+
+    private fun readBounded(input: InputStream): ByteArray {
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            total += read
+            require(total <= 64 * 1024 * 1024) { "Project file is too large." }
+            output.write(buffer, 0, read)
+        }
+        return output.toByteArray()
+    }
+
+    private fun decodeBitmap(bytes: ByteArray): Bitmap {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Image data is invalid." }
+        require(bounds.outWidth.toLong() * bounds.outHeight <= 30_000_000L) {
+            "Image dimensions are too large."
+        }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: error("Could not decode the project image.")
     }
 }
