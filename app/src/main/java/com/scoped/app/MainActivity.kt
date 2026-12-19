@@ -149,7 +149,8 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
         PermState(
             overlay = Perms.canOverlay(context),
             notifications = Perms.notificationsGranted(context),
-            usage = Perms.hasUsageAccess(context)
+            usage = Perms.hasUsageAccess(context),
+            gameInput = Perms.gameInputEnabled(context)
         )
     }
     val gameLabel = remember(config.gamePackage, resumeTick) {
@@ -265,6 +266,19 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                 onAutoHide = { value ->
                     edit { it.copy(autoHide = value) }
                     if (value && !perms.usage) toast("Allow Usage access in Setup so Scoped can tell when the game is open.")
+                },
+                onGameControls = { value ->
+                    if (!value) {
+                        edit { it.copy(gameControlsEnabled = false) }
+                    } else if (perms.gameInput) {
+                        edit { it.copy(gameControlsEnabled = true) }
+                    } else {
+                        toast("Enable Scoped game controls in Android Accessibility settings first.")
+                        context.startActivity(Perms.accessibilitySettings())
+                    }
+                },
+                onEnableGameInput = {
+                    context.startActivity(Perms.accessibilitySettings())
                 }
             )
         )

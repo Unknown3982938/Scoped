@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityManager
 
 /** The three permissions Scoped can use, and the settings screens that grant them. */
 internal object Perms {
@@ -41,6 +43,16 @@ internal object Perms {
 
     fun usageAccessSettings(): Intent =
         Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    fun gameInputEnabled(context: Context): Boolean {
+        val manager = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+        val serviceName = "${context.packageName}/${GameInputAccessibilityService::class.java.name}"
+        return manager.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .any { it.id == serviceName }
+    }
+
+    fun accessibilitySettings(): Intent =
+        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }
 
 internal data class AppEntry(val label: String, val packageName: String)

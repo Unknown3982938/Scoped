@@ -3,4 +3,6 @@
     <string name="app_name">Scoped</string>
     <string name="tile_label">Scoped sight</string>
     <string name="notification_channel">Sight overlay</string>
+    <string name="accessibility_input_label">Scoped game controls</string>
+    <string name="accessibility_input_description">Sends only taps and drags when you use Scoped game controls. It does not read screen content.</string>
 </resources>

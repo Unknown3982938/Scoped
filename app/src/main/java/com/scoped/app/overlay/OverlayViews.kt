@@ -44,6 +44,158 @@ internal class SightView(context: Context) : View(context) {
     }
 }
 
+internal class ScopeControlButton(
+    context: Context,
+    private val onTap: () -> Unit,
+    private val onMove: (Float, Float) -> Unit
+) : View(context) {
+    var editMode = false
+    var active = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+    private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xF2EAF0F6.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * resources.displayMetrics.density
+    }
+    private val mark = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFB020.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * resources.displayMetrics.density
+    }
+    private var lastX = 0f
+    private var lastY = 0f
+
+    override fun onDraw(canvas: Canvas) {
+        val cx = width / 2f
+        val cy = height / 2f
+        val radius = min(width, height) * 0.43f
+        canvas.drawCircle(cx, cy, radius, ring)
+        val triangleSize = radius * if (active) 0.46f else 0.28f
+        val triangle = Path().apply {
+            moveTo(cx, cy - triangleSize)
+            lineTo(cx - triangleSize * 0.85f, cy + triangleSize * 0.7f)
+            lineTo(cx + triangleSize * 0.85f, cy + triangleSize * 0.7f)
+            close()
+        }
+        mark.style = Paint.Style.FILL
+        canvas.drawPath(triangle, mark)
+        mark.style = Paint.Style.STROKE
+        if (editMode) canvas.drawCircle(cx, cy, radius * 1.12f, mark)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastX = event.rawX
+                lastY = event.rawY
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> if (editMode) {
+                val dx = event.rawX - lastX
+                val dy = event.rawY - lastY
+                if (dx != 0f || dy != 0f) {
+                    onMove(dx, dy)
+                }
+                lastX = event.rawX
+                lastY = event.rawY
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!editMode) onTap()
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
+        }
+        return true
+    }
+}
+
+internal class ScopeZoomControl(
+    context: Context,
+    private val onMove: (Float, Float) -> Unit,
+    private val onSet: (Float, Float, Float, Float, Float) -> Unit
+) : View(context) {
+    var editMode = false
+    var progress = 0f
+        set(value) {
+            field = value.coerceIn(0f, 1f)
+            invalidate()
+        }
+    private val density = resources.displayMetrics.density
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFCCD5DF.toInt()
+        strokeWidth = 4f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val accent = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFB020.toInt()
+        strokeWidth = 5f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private var lastX = 0f
+    private var lastY = 0f
+    private var downX = 0f
+    private var downY = 0f
+    private var startProgress = 0f
+
+    override fun onDraw(canvas: Canvas) {
+        val x = width / 2f
+        val top = 14f * density
+        val bottom = height - top
+        canvas.drawLine(x, top, x, bottom, track)
+        val thumbY = bottom - (bottom - top) * progress
+        canvas.drawLine(x, bottom, x, thumbY, accent)
+        canvas.drawCircle(x, thumbY, 10f * density, accent)
+        if (editMode) canvas.drawCircle(x, thumbY, 15f * density, track)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val top = 14f * density
+        val bottom = (height - top).coerceAtLeast(top + 1f)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.rawX
+                downY = event.rawY
+                lastX = downX
+                lastY = downY
+                startProgress = progress
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> if (editMode) {
+                val dx = event.rawX - lastX
+                val dy = event.rawY - lastY
+                onMove(dx, dy)
+                lastX = event.rawX
+                lastY = event.rawY
+                return true
+            } else {
+                progress = ((bottom - event.y) / (bottom - top)).coerceIn(0f, 1f)
+                invalidate()
+            }
+            MotionEvent.ACTION_UP -> {
+                if (editMode) {
+                    Unit
+                } else {
+                    progress = ((bottom - event.y) / (bottom - top)).coerceIn(0f, 1f)
+                    val screenTop = event.rawY - event.y
+                    val trackTop = screenTop + top
+                    val trackBottom = screenTop + bottom
+                    val centerX = event.rawX - event.x + width / 2f
+                    val startY = trackBottom - (trackBottom - trackTop) * startProgress
+                    val endY = trackBottom - (trackBottom - trackTop) * progress
+                    onSet(centerX, startY, centerX, endY, progress)
+                }
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> return true
+        }
+        return true
+    }
+}
+
 /**
  * Hosts the Compose tuner. Touches that start on the drag handle (the header, minus its buttons)
  * are claimed here so the whole window can be dragged; everything else goes to Compose.

@@ -38,15 +38,17 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
  * Draws the sight over the game and hosts the floating tuner.
  *
- * Three small overlay windows are used:
- *  - the sight: click-through, so every touch still reaches the game;
+ * The overlay uses a click-through sight, a tuner, and optional game-control windows:
+ *  - the sight: click-through, so touches reach the game;
  *  - the tuner panel: touchable, sized exactly to the panel, so the rest of the screen stays playable;
- *  - the notch: a tiny tab on the screen edge that recalls the tuner after it has been tucked away.
+ *  - the notch: a tiny tab on the screen edge that recalls the tuner after it has been tucked away;
+ *  - optional controls: touchable windows that forward explicit user gestures through accessibility.
  */
 class OverlayService : Service() {
 
@@ -105,6 +107,10 @@ class OverlayService : Service() {
     private var panelLp: WindowManager.LayoutParams? = null
     private var notchView: NotchView? = null
     private var notchLp: WindowManager.LayoutParams? = null
+    private var scopeControlView: ScopeControlButton? = null
+    private var scopeControlLp: WindowManager.LayoutParams? = null
+    private var zoomControlView: ScopeZoomControl? = null
+    private var zoomControlLp: WindowManager.LayoutParams? = null
 
     /** Resting x/y of the expanded panel, in pixels. */
     private var panelXf = 0f
@@ -169,6 +175,7 @@ class OverlayService : Service() {
                 model.config = ConfigStore.load(this)
                 sightView?.alpha = model.config.opacity
                 applySightGeometry()
+                applyGameControls()
                 loadLibrary()
                 scheduleWatcher()
                 applyVisibility()
@@ -190,11 +197,17 @@ class OverlayService : Service() {
         removeWindow(sightView)
         removeWindow(panelHost)
         removeWindow(notchView)
+        removeWindow(scopeControlView)
+        removeWindow(zoomControlView)
         sightView = null
         panelHost = null
         notchView = null
+        scopeControlView = null
+        zoomControlView = null
         if (ownerStarted) owner.stop()
         io.shutdownNow()
+        OverlayStatus.scopeControlActive = false
+        OverlayStatus.scopeZoomProgress = 0f
         OverlayStatus.running = false
         super.onDestroy()
     }
@@ -275,8 +288,11 @@ class OverlayService : Service() {
     }
 
     private fun sightSizePx(): Pair<Int, Int> {
+        val zoomFactor = if (model.config.gameControlsEnabled) {
+            2f.pow(OverlayStatus.scopeZoomProgress)
+        } else 1f
         val height = (min(screenW / sightFrameAspectRatio, screenH.toFloat()) *
-            model.config.size).roundToInt().coerceAtLeast(dp(24))
+            model.config.size * zoomFactor).roundToInt().coerceAtLeast(dp(24))
         val width = (height * sightFrameAspectRatio).roundToInt().coerceAtLeast(dp(24))
         return Pair(width, height)
     }
@@ -293,6 +309,7 @@ class OverlayService : Service() {
     private fun restorePanelPosition() {
         val c = model.config
         panelXf = if (c.panelXFrac >= 0f) c.panelXFrac * screenW
+        else if (c.gameControlsEnabled) dp(12).toFloat()
         else (screenW - panelW - dp(12)).toFloat()
         panelYf = if (c.panelYFrac >= 0f) c.panelYFrac * screenH
         else ((screenH - panelH) / 2f)
@@ -373,7 +390,15 @@ class OverlayService : Service() {
                     onHide = { hideToNearestEdge() },
                     onStop = { stopSelf() },
                     onEdit = { name -> openEditor(name) },
-                    onUsageAccess = { openUsageSettings() }
+                    onUsageAccess = { openUsageSettings() },
+                    onToggleControlsEdit = { editing ->
+                        model.controlsEditing = editing
+                        scopeControlView?.editMode = editing
+                        zoomControlView?.editMode = editing
+                        scopeControlView?.invalidate()
+                        zoomControlView?.invalidate()
+                        applyVisibility()
+                    }
                 )
             }
         }
@@ -407,7 +432,159 @@ class OverlayService : Service() {
         panelLp = plp
         notchView = notch
         notchLp = nlp
+        applyGameControls()
         if (dock != Dock.EXPANDED) placeNotch(dock)
+    }
+
+    private fun applyGameControls() {
+        if (!::wm.isInitialized || destroyed) return
+        if (!model.config.gameControlsEnabled) {
+            model.controlsEditing = false
+            removeWindow(scopeControlView)
+            removeWindow(zoomControlView)
+            scopeControlView = null
+            scopeControlLp = null
+            zoomControlView = null
+            zoomControlLp = null
+            OverlayStatus.scopeControlActive = false
+            OverlayStatus.scopeZoomProgress = 0f
+            applySightGeometry()
+            return
+        }
+
+        if (scopeControlView == null) {
+            val buttonSize = dp(58)
+            val button = ScopeControlButton(
+                this,
+                onTap = { dispatchScopeButton() },
+                onMove = { dx, dy -> moveGameControl(true, dx, dy) }
+            )
+            button.editMode = model.controlsEditing
+            button.active = OverlayStatus.scopeControlActive
+            val lp = overlayParams(
+                buttonSize,
+                buttonSize,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            )
+            lp.gravity = Gravity.TOP or Gravity.START
+            lp.title = "Scoped game scope button"
+            placeControl(lp, model.config.controlButtonX, model.config.controlButtonY)
+            wm.addView(button, lp)
+            scopeControlView = button
+            scopeControlLp = lp
+        }
+
+        if (zoomControlView == null) {
+            val width = dp(44)
+            val height = dp(120)
+            val slider = ScopeZoomControl(
+                this,
+                onMove = { dx, dy -> moveGameControl(false, dx, dy) },
+                onSet = { x1, y1, x2, y2, progress ->
+                    OverlayStatus.scopeZoomProgress = progress
+                    zoomControlView?.progress = progress
+                    applySightGeometry()
+                    dispatchGameDrag(x1, y1, x2, y2)
+                }
+            )
+            slider.editMode = model.controlsEditing
+            slider.progress = OverlayStatus.scopeZoomProgress
+            val lp = overlayParams(
+                width,
+                height,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+            )
+            lp.gravity = Gravity.TOP or Gravity.START
+            lp.title = "Scoped game zoom slider"
+            placeControl(lp, model.config.controlSliderX, model.config.controlSliderY)
+            wm.addView(slider, lp)
+            zoomControlView = slider
+            zoomControlLp = lp
+        }
+        applyVisibility()
+    }
+
+    private fun placeControl(lp: WindowManager.LayoutParams, x: Float, y: Float) {
+        lp.x = (screenW * x).roundToInt() - lp.width / 2
+        lp.y = (screenH * y).roundToInt() - lp.height / 2
+    }
+
+    private fun moveGameControl(button: Boolean, dx: Float, dy: Float) {
+        val view = if (button) scopeControlView else zoomControlView
+        val lp = if (button) scopeControlLp else zoomControlLp
+        if (view == null || lp == null || screenW <= 0 || screenH <= 0) return
+        lp.x = (lp.x + dx.roundToInt()).coerceIn(0, screenW - lp.width)
+        lp.y = (lp.y + dy.roundToInt()).coerceIn(0, screenH - lp.height)
+        safeUpdate(view, lp)
+        val config = model.config
+        val next = if (button) {
+            config.copy(
+                controlButtonX = (lp.x + lp.width / 2f) / screenW,
+                controlButtonY = (lp.y + lp.height / 2f) / screenH
+            )
+        } else {
+            config.copy(
+                controlSliderX = (lp.x + lp.width / 2f) / screenW,
+                controlSliderY = (lp.y + lp.height / 2f) / screenH
+            )
+        }
+        model.config = next
+        ConfigStore.save(this, next)
+    }
+
+    private fun setGameControlsTouchable(touchable: Boolean) {
+        listOf(
+            scopeControlView to scopeControlLp,
+            zoomControlView to zoomControlLp
+        ).forEach { (view, lp) ->
+            if (view == null || lp == null) return@forEach
+            val flags = if (touchable) {
+                lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            } else {
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            }
+            if (flags != lp.flags) {
+                lp.flags = flags
+                safeUpdate(view, lp)
+            }
+        }
+    }
+
+    private fun dispatchScopeButton() {
+        if (!GameInputAccessibilityService.connected()) {
+            toast("Enable Scoped game controls in Android Accessibility settings.")
+            startActivity(Perms.accessibilitySettings())
+            return
+        }
+        val lp = scopeControlLp ?: return
+        val x = lp.x + lp.width / 2f
+        val y = lp.y + lp.height / 2f
+        setGameControlsTouchable(false)
+        main.postDelayed({
+            val accepted = GameInputAccessibilityService.tap(x, y)
+            if (accepted) {
+                OverlayStatus.scopeControlActive = !OverlayStatus.scopeControlActive
+                scopeControlView?.active = OverlayStatus.scopeControlActive
+                applyVisibility()
+            } else {
+                toast("Android did not accept the scope-button gesture.")
+            }
+            main.postDelayed({ setGameControlsTouchable(true) }, 140)
+        }, 40)
+    }
+
+    private fun dispatchGameDrag(x1: Float, y1: Float, x2: Float, y2: Float) {
+        if (!GameInputAccessibilityService.connected()) {
+            toast("Enable Scoped game controls in Android Accessibility settings.")
+            startActivity(Perms.accessibilitySettings())
+            return
+        }
+        setGameControlsTouchable(false)
+        main.postDelayed({
+            val accepted = GameInputAccessibilityService.drag(x1, y1, x2, y2, 220)
+            if (!accepted) toast("Android did not accept the zoom-slider gesture.")
+            main.postDelayed({ setGameControlsTouchable(true) }, 300)
+        }, 40)
     }
 
     private fun removeWindow(view: View?) {
@@ -443,16 +620,21 @@ class OverlayService : Service() {
         if (!ready || destroyed) return
         val show = gameForeground
         val c = model.config
+        val scopeActive = !c.gameControlsEnabled || OverlayStatus.scopeControlActive
         sightView?.visibility =
-            if (show && c.sightVisible && hasSight) View.VISIBLE else View.INVISIBLE
+            if (show && c.sightVisible && hasSight && scopeActive) View.VISIBLE else View.INVISIBLE
         setWindowActive(panelHost, panelLp, show && (dock == Dock.EXPANDED || animating))
         setWindowActive(notchView, notchLp, show && dock != Dock.EXPANDED && !animating)
+        val controlsVisible = show && c.gameControlsEnabled
+        setWindowActive(scopeControlView, scopeControlLp, controlsVisible)
+        setWindowActive(zoomControlView, zoomControlLp, controlsVisible)
     }
 
     private fun relayout() {
         if (!ready || destroyed) return
         readScreen()
         applySightGeometry()
+        applyGameControls()
         restorePanelPosition()
         panelLp?.let { lp ->
             lp.width = panelW
@@ -466,6 +648,14 @@ class OverlayService : Service() {
             lp.height = notchH
         }
         if (dock != Dock.EXPANDED) placeNotch(dock)
+        scopeControlLp?.let { lp ->
+            placeControl(lp, model.config.controlButtonX, model.config.controlButtonY)
+            scopeControlView?.let { safeUpdate(it, lp) }
+        }
+        zoomControlLp?.let { lp ->
+            placeControl(lp, model.config.controlSliderX, model.config.controlSliderY)
+            zoomControlView?.let { safeUpdate(it, lp) }
+        }
         applyVisibility()
     }
 
@@ -492,6 +682,14 @@ class OverlayService : Service() {
             applySightGeometry()
         }
         if (new.opacity != old.opacity) sightView?.alpha = new.opacity
+        if (new.gameControlsEnabled != old.gameControlsEnabled ||
+            new.controlButtonX != old.controlButtonX ||
+            new.controlButtonY != old.controlButtonY ||
+            new.controlSliderX != old.controlSliderX ||
+            new.controlSliderY != old.controlSliderY
+        ) {
+            applyGameControls()
+        }
         if (new.autoHide != old.autoHide || new.gamePackage != old.gamePackage) scheduleWatcher()
         applyVisibility()
     }

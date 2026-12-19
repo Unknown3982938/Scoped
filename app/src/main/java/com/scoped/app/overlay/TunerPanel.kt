@@ -66,7 +66,8 @@ internal object PanelSpec {
 private enum class Tab(val label: String) {
     Sight("Sight"),
     Align("Align"),
-    Look("Look")
+    Look("Look"),
+    Controls("Controls")
 }
 
 /**
@@ -80,7 +81,8 @@ internal fun TunerPanel(
     onHide: () -> Unit,
     onStop: () -> Unit,
     onEdit: (String) -> Unit,
-    onUsageAccess: () -> Unit
+    onUsageAccess: () -> Unit,
+    onToggleControlsEdit: (Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab.Sight) }
     val config = model.config
@@ -152,7 +154,41 @@ internal fun TunerPanel(
                 Tab.Sight -> SightTab(model, config, onChange, onEdit)
                 Tab.Align -> AlignTab(config, onChange)
                 Tab.Look -> LookTab(model, config, onChange, onUsageAccess)
+                Tab.Controls -> ControlsTab(model, onToggleControlsEdit)
             }
+        }
+    }
+}
+
+@Composable
+private fun ControlsTab(model: OverlayModel, onToggleEdit: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ScText("Scoped controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+        if (!model.config.gameControlsEnabled) {
+            ScText(
+                "Enable Scoped scope controls in the app first.",
+                size = 12.sp,
+                color = Ink.Accent
+            )
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    ScText("Move controls", size = 13.sp, weight = FontWeight.SemiBold)
+                    ScText(
+                        "Drag the scope button or zoom slider to align it over the game control.",
+                        size = 11.sp,
+                        color = Ink.Muted,
+                        lineHeight = 14.sp
+                    )
+                }
+                ScSwitch(model.controlsEditing, onToggleEdit)
+            }
+            ScText(
+                "Turn Move controls off to use them. Taps and slider drags are forwarded only after your touch; Scoped does not read game content.",
+                size = 11.sp,
+                color = Ink.Muted,
+                lineHeight = 14.sp
+            )
         }
     }
 }

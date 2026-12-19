@@ -56,7 +56,8 @@ internal data class LibraryItem(val project: SightProject, val thumb: ImageBitma
 internal data class PermState(
     val overlay: Boolean,
     val notifications: Boolean,
-    val usage: Boolean
+    val usage: Boolean,
+    val gameInput: Boolean
 )
 
 internal class HomeCallbacks(
@@ -70,7 +71,9 @@ internal class HomeCallbacks(
     val onGrantNotifications: () -> Unit,
     val onGrantUsage: () -> Unit,
     val onPickGame: (String) -> Unit,
-    val onAutoHide: (Boolean) -> Unit
+    val onAutoHide: (Boolean) -> Unit,
+    val onGameControls: (Boolean) -> Unit,
+    val onEnableGameInput: () -> Unit
 )
 
 @Composable
@@ -384,8 +387,24 @@ private fun SettingsCard(
             Spacer(Modifier.width(10.dp))
             ScSwitch(config.autoHide, callbacks.onAutoHide)
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                ScText("Scoped scope controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+                ScText(
+                    "Show a tappable scope button and zoom slider over the game.",
+                    size = 12.sp,
+                    color = Ink.Muted,
+                    lineHeight = 16.sp
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            ScSwitch(config.gameControlsEnabled, callbacks.onGameControls)
+        }
+        if (!perms.gameInput) {
+            ScButton("Enable touch input", onClick = callbacks.onEnableGameInput, compact = true)
+        }
         ScText(
-            "Scoped only draws a picture over the screen using Android's standard overlay permission. It never reads, changes or interacts with the game. Check the game's own rules on overlays before you play online.",
+            "Touch controls require Android Accessibility permission and send only gestures you make on Scoped's controls. Scoped does not read game content. The game may block these inputs or prohibit overlays; check its rules before playing online.",
             size = 11.sp,
             color = Ink.Muted,
             lineHeight = 15.sp
