@@ -21,19 +21,16 @@ class GameInputAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatch(
-        x1: Float,
-        y1: Float,
-        x2: Float,
-        y2: Float,
-        durationMs: Long,
+        x: Float,
+        y: Float,
         onComplete: (Boolean) -> Unit
     ): Boolean {
         val path = Path().apply {
-            moveTo(x1, y1)
-            lineTo(if (x1 == x2 && y1 == y2) x2 + 1f else x2, y2)
+            moveTo(x, y)
+            lineTo(x + 1f, y)
         }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, durationMs.coerceAtLeast(1)))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 120))
             .build()
         return dispatchGesture(
             gesture,
@@ -55,16 +52,7 @@ class GameInputAccessibilityService : AccessibilityService() {
         private var instance: GameInputAccessibilityService? = null
 
         fun tap(x: Float, y: Float, onComplete: (Boolean) -> Unit): Boolean =
-            instance?.dispatch(x, y, x, y, 80, onComplete) ?: false
-
-        fun drag(
-            x1: Float,
-            y1: Float,
-            x2: Float,
-            y2: Float,
-            durationMs: Long,
-            onComplete: (Boolean) -> Unit
-        ): Boolean = instance?.dispatch(x1, y1, x2, y2, durationMs, onComplete) ?: false
+            instance?.dispatch(x, y, onComplete) ?: false
 
         fun connected(): Boolean = instance != null
     }

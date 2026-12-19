@@ -175,7 +175,7 @@ private fun ControlsTab(model: OverlayModel, onToggleEdit: (Boolean) -> Unit) {
                 Column(Modifier.weight(1f)) {
                     ScText("Move controls", size = 13.sp, weight = FontWeight.SemiBold)
                     ScText(
-                        "Drag the scope button or zoom slider to align it over the game control.",
+                        "Drag the scope button over the game's scope control.",
                         size = 11.sp,
                         color = Ink.Muted,
                         lineHeight = 14.sp
@@ -184,7 +184,7 @@ private fun ControlsTab(model: OverlayModel, onToggleEdit: (Boolean) -> Unit) {
                 ScSwitch(model.controlsEditing, onToggleEdit)
             }
             ScText(
-                "Turn Move controls off to use them. Taps and slider drags are forwarded only after your touch; Scoped does not read game content.",
+                "Tap once to scope in. When scoped, one tap from Scoped sends the two taps War Thunder needs to unscope. Scoped does not read game content.",
                 size = 11.sp,
                 color = Ink.Muted,
                 lineHeight = 14.sp

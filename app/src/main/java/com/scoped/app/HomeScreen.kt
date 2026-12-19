@@ -391,7 +391,7 @@ private fun SettingsCard(
             Column(Modifier.weight(1f)) {
                 ScText("Scoped scope controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
                 ScText(
-                    "Show a tappable scope button and zoom slider over the game.",
+                    "Show a tappable scope button over the game's scope control.",
                     size = 12.sp,
                     color = Ink.Muted,
                     lineHeight = 16.sp
@@ -404,7 +404,7 @@ private fun SettingsCard(
             ScButton("Enable touch input", onClick = callbacks.onEnableGameInput, compact = true)
         }
         ScText(
-            "Touch controls require Android Accessibility permission and send only gestures you make on Scoped's controls. Scoped does not read game content. The game may block these inputs or prohibit overlays; check its rules before playing online.",
+            "The button forwards your taps to the game. For War Thunder, it sends two taps when unscoping. Scoped cannot detect scope changes made directly in the game, and Android or the game may block injected taps.",
             size = 11.sp,
             color = Ink.Muted,
             lineHeight = 15.sp

@@ -2,7 +2,6 @@ package com.scoped.app.overlay
 
 import android.content.Context
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
@@ -29,8 +28,6 @@ internal data class OverlayConfig(
     val gameControlsEnabled: Boolean = false,
     val controlButtonX: Float = 0.91f,
     val controlButtonY: Float = 0.75f,
-    val controlSliderX: Float = 0.95f,
-    val controlSliderY: Float = 0.63f,
     val gamePackage: String = "",
     val dock: Int = Dock.EXPANDED,
     /** Panel position as a fraction of the screen; negative means "use the default". */
@@ -55,8 +52,6 @@ internal object ConfigStore {
             gameControlsEnabled = p.getBoolean("gameControlsEnabled", d.gameControlsEnabled),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
             controlButtonY = p.getFloat("controlButtonY", d.controlButtonY),
-            controlSliderX = p.getFloat("controlSliderX", d.controlSliderX),
-            controlSliderY = p.getFloat("controlSliderY", d.controlSliderY),
             gamePackage = p.getString("gamePackage", d.gamePackage) ?: d.gamePackage,
             dock = p.getInt("dock", d.dock),
             panelXFrac = p.getFloat("panelXFrac", d.panelXFrac),
@@ -76,8 +71,6 @@ internal object ConfigStore {
             .putBoolean("gameControlsEnabled", c.gameControlsEnabled)
             .putFloat("controlButtonX", c.controlButtonX)
             .putFloat("controlButtonY", c.controlButtonY)
-            .putFloat("controlSliderX", c.controlSliderX)
-            .putFloat("controlSliderY", c.controlSliderY)
             .putString("gamePackage", c.gamePackage)
             .putInt("dock", c.dock)
             .putFloat("panelXFrac", c.panelXFrac)
@@ -98,7 +91,6 @@ internal object ConfigStore {
 internal object OverlayStatus {
     var running by mutableStateOf(false)
     var scopeControlActive by mutableStateOf(false)
-    var scopeZoomProgress by mutableFloatStateOf(0f)
 }
 
 internal data class SightEntry(
