@@ -57,6 +57,9 @@ internal object ScreenReaderStatus {
     /** 0..1, see [OverlayConfig.readerTolerance]. */
     @Volatile var tolerance = 0.35f
 
+    /** Milliseconds between checks (the tuner's speed slider). */
+    @Volatile var intervalMs = 80L
+
     /** Bumped when the calibration is cleared so a running reader reloads it. */
     @Volatile var calibrationVersion = 0
 }
@@ -103,7 +106,6 @@ class ScreenReaderService : Service() {
         private const val MIN_SAMPLES = 8
         private const val MAX_SAMPLES = 240
         private const val BURST_FRAMES = 14
-        private const val ANALYSIS_MS = 80L
         private const val CAPTURE_MS = 100L
         private const val CAPTURE_SETTLE_MS = 350L
         private const val MIN_CONFIDENCE = 0.58f
@@ -304,6 +306,7 @@ class ScreenReaderService : Service() {
         ScreenReaderStatus.regionX = config.controlButtonX
         ScreenReaderStatus.regionY = config.controlButtonY
         ScreenReaderStatus.tolerance = config.readerTolerance
+        ScreenReaderStatus.intervalMs = config.readerIntervalMs.toLong()
         reloadModel()
         ScreenReaderStatus.running = true
     }
@@ -338,7 +341,7 @@ class ScreenReaderService : Service() {
         try {
             val now = SystemClock.elapsedRealtime()
             val job = capture
-            val interval = if (job != null) CAPTURE_MS else ANALYSIS_MS
+            val interval = if (job != null) CAPTURE_MS else ScreenReaderStatus.intervalMs
             if (now - lastAnalysisAt < interval) return
             if (job == null && ScreenReaderStatus.paused) return
             if (job != null && now < job.startAt) return

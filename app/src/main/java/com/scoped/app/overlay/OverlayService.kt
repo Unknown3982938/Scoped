@@ -503,6 +503,7 @@ class OverlayService : Service() {
         ScreenReaderStatus.regionX = c.controlButtonX
         ScreenReaderStatus.regionY = c.controlButtonY
         ScreenReaderStatus.tolerance = c.readerTolerance
+        ScreenReaderStatus.intervalMs = c.readerIntervalMs.toLong()
     }
 
     @Suppress("DEPRECATION")
@@ -841,7 +842,11 @@ class OverlayService : Service() {
         ) {
             applyGameControls()
         }
-        if (new.readerTolerance != old.readerTolerance) publishRegion()
+        if (new.readerTolerance != old.readerTolerance ||
+            new.readerIntervalMs != old.readerIntervalMs
+        ) {
+            publishRegion()
+        }
         if (new.autoHide != old.autoHide || new.gamePackage != old.gamePackage) scheduleWatcher()
         applyVisibility()
     }

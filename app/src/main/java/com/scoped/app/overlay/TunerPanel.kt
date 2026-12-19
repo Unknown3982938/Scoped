@@ -318,6 +318,19 @@ private fun ControlsTab(
                     range = 0f..1f,
                     onChange = { v -> onChange { it.copy(readerTolerance = v) } }
                 )
+                LabeledSlider(
+                    label = "Check every",
+                    valueText = "${config.readerIntervalMs} ms",
+                    value = config.readerIntervalMs.toFloat(),
+                    range = 20f..250f,
+                    onChange = { v -> onChange { it.copy(readerIntervalMs = v.roundToInt()) } }
+                )
+                ScText(
+                    "Lower reacts faster but uses more battery. Higher is steadier.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
                 ScText(
                     "Lower hides the sight more readily in menus. Raise it if the sight vanishes while you are scoped.",
                     size = 11.sp,

@@ -37,6 +37,8 @@ internal data class OverlayConfig(
     val unscopeTaps: Int = 1,
     /** 0..1. Higher = Screen reading accepts screens that look less like the calibration. */
     val readerTolerance: Float = 0.35f,
+    /** Milliseconds between Screen reading checks. Lower = quicker reaction, more battery. */
+    val readerIntervalMs: Int = 80,
     val controlButtonX: Float = 0.91f,
     val controlButtonY: Float = 0.75f,
     val gamePackage: String = "",
@@ -65,6 +67,7 @@ internal object ConfigStore {
             directTouch = p.getBoolean("directTouch", d.directTouch),
             unscopeTaps = p.getInt("unscopeTaps", d.unscopeTaps).coerceIn(1, 2),
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
+            readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(20, 250),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
             controlButtonY = p.getFloat("controlButtonY", d.controlButtonY),
             gamePackage = p.getString("gamePackage", d.gamePackage) ?: d.gamePackage,
@@ -88,6 +91,7 @@ internal object ConfigStore {
             .putBoolean("directTouch", c.directTouch)
             .putInt("unscopeTaps", c.unscopeTaps)
             .putFloat("readerTolerance", c.readerTolerance)
+            .putInt("readerIntervalMs", c.readerIntervalMs)
             .putFloat("controlButtonX", c.controlButtonX)
             .putFloat("controlButtonY", c.controlButtonY)
             .putString("gamePackage", c.gamePackage)
