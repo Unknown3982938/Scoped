@@ -103,11 +103,10 @@ class ScreenReaderService : Service() {
         private const val MIN_SAMPLES = 8
         private const val MAX_SAMPLES = 240
         private const val BURST_FRAMES = 14
-        private const val ANALYSIS_MS = 40L
+        private const val ANALYSIS_MS = 80L
         private const val CAPTURE_MS = 100L
         private const val CAPTURE_SETTLE_MS = 350L
         private const val MIN_CONFIDENCE = 0.58f
-        private const val STRONG_CONFIDENCE = 0.8f
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             val intent = Intent(context, ScreenReaderService::class.java)
@@ -533,7 +532,6 @@ class ScreenReaderService : Service() {
         val best = minOf(dOn, dOff)
         val worse = maxOf(dOn, dOff)
         val sample: ScopeReading
-        var strong = false
         if (best > unknownAt) {
             sample = ScopeReading.UNKNOWN
         } else {
@@ -544,18 +542,12 @@ class ScreenReaderService : Service() {
                 return
             }
             sample = if (dOn < dOff) ScopeReading.SCOPED else ScopeReading.UNSCOPED
-            // A very clear match is accepted on the first frame, which cuts the delay.
-            strong = confidence >= STRONG_CONFIDENCE
         }
         if (sample == candidate) candidateFrames++ else {
             candidate = sample
             candidateFrames = 1
         }
-        val needed = when {
-            candidate == ScopeReading.UNKNOWN -> 4
-            strong -> 1
-            else -> 2
-        }
+        val needed = if (candidate == ScopeReading.UNKNOWN) 5 else 2
         if (candidate != stable && candidateFrames >= needed) stable = candidate
         val result = stable
         publishDebug(
