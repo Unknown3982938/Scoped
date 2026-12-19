@@ -392,6 +392,20 @@ private fun SettingsCard(
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
+                ScText("Screen reading (Recommended)", size = 14.sp, weight = FontWeight.SemiBold)
+                ScText(
+                    if (perms.scopeReaderCalibrated) "Calibrated for this button layout."
+                    else "Calibrate scoped and unscoped in the floating toolkit (Controls tab). Choose \"Entire screen\" if Android asks what to share.",
+                    size = 12.sp,
+                    color = Ink.Muted,
+                    lineHeight = 16.sp
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            ScSwitch(perms.screenReaderRunning, callbacks.onScreenReading)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
                 ScText("Scoped scope controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
                 ScText(
                     "An overlay button over the game's scope button. It forwards your tap, or with Screen reading and Direct touch it lets touches pass straight through.",
@@ -405,20 +419,6 @@ private fun SettingsCard(
         }
         if (!perms.gameInput) {
             ScButton("Enable touch input", onClick = callbacks.onEnableGameInput, compact = true)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                ScText("Screen reading (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
-                ScText(
-                    if (perms.scopeReaderCalibrated) "Calibrated for this button layout."
-                    else "Calibrate scoped and unscoped in the floating toolkit (Controls tab). Choose \"Entire screen\" if Android asks what to share.",
-                    size = 12.sp,
-                    color = Ink.Muted,
-                    lineHeight = 16.sp
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            ScSwitch(perms.screenReaderRunning, callbacks.onScreenReading)
         }
         ScText(
             "Beta uses Android screen capture to compare a few averaged colours locally (around the scope button and the screen edges). It may use battery or misread animated screens; protected content may be unavailable. No screenshots are saved or uploaded. Forwarded taps are cancelled by Android while another finger is moving (the joystick). To scope while moving, turn on Direct touch in the in-game Controls tab with Screen reading calibrated.",
