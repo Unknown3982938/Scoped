@@ -39,6 +39,10 @@ internal data class OverlayConfig(
     val readerTolerance: Float = 0.35f,
     /** Milliseconds between Screen reading checks. Lower = quicker reaction, more battery. */
     val readerIntervalMs: Int = 80,
+    /** Dynamic zoom (Beta): the sight grows and shrinks with the game's zoom slider. */
+    val zoomEnabled: Boolean = false,
+    /** Sight scale at slider 100% (and its inverse at 0%). 1 = no effect. */
+    val zoomStrength: Float = 1.8f,
     val controlButtonX: Float = 0.91f,
     val controlButtonY: Float = 0.75f,
     val gamePackage: String = "",
@@ -68,6 +72,8 @@ internal object ConfigStore {
             unscopeTaps = p.getInt("unscopeTaps", d.unscopeTaps).coerceIn(1, 2),
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
             readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(20, 250),
+            zoomEnabled = p.getBoolean("zoomEnabled", d.zoomEnabled),
+            zoomStrength = p.getFloat("zoomStrength", d.zoomStrength).coerceIn(1f, 3f),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
             controlButtonY = p.getFloat("controlButtonY", d.controlButtonY),
             gamePackage = p.getString("gamePackage", d.gamePackage) ?: d.gamePackage,
@@ -92,6 +98,8 @@ internal object ConfigStore {
             .putInt("unscopeTaps", c.unscopeTaps)
             .putFloat("readerTolerance", c.readerTolerance)
             .putInt("readerIntervalMs", c.readerIntervalMs)
+            .putBoolean("zoomEnabled", c.zoomEnabled)
+            .putFloat("zoomStrength", c.zoomStrength)
             .putFloat("controlButtonX", c.controlButtonX)
             .putFloat("controlButtonY", c.controlButtonY)
             .putString("gamePackage", c.gamePackage)

@@ -89,6 +89,8 @@ internal fun TunerPanel(
     onCaptureScopeSample: (Boolean) -> Unit,
     onResetCalibration: () -> Unit,
     onFlipScope: () -> Unit,
+    onCaptureZoom: (Boolean) -> Unit,
+    onResetZoom: () -> Unit,
     onAlignPreview: (Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab.Sight) }
@@ -171,7 +173,9 @@ internal fun TunerPanel(
                     onToggleControlsEdit,
                     onCaptureScopeSample,
                     onResetCalibration,
-                    onFlipScope
+                    onFlipScope,
+                    onCaptureZoom,
+                    onResetZoom
                 )
             }
         }
@@ -185,7 +189,9 @@ private fun ControlsTab(
     onToggleEdit: (Boolean) -> Unit,
     onCaptureScopeSample: (Boolean) -> Unit,
     onResetCalibration: () -> Unit,
-    onFlipScope: () -> Unit
+    onFlipScope: () -> Unit,
+    onCaptureZoom: (Boolean) -> Unit,
+    onResetZoom: () -> Unit
 ) {
     val config = model.config
     val context = LocalContext.current
@@ -228,51 +234,8 @@ private fun ControlsTab(
             ScSwitch(model.controlsEditing, onToggleEdit)
         }
 
-        if (config.gameControlsEnabled) {
-            ScText("Scope button (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    ScText("Direct touch", size = 13.sp, weight = FontWeight.SemiBold)
-                    ScText(
-                        "Your finger goes straight to the game, so scoping while using the joystick works. The sight follows Screen reading.",
-                        size = 11.sp,
-                        color = Ink.Muted,
-                        lineHeight = 14.sp
-                    )
-                }
-                ScSwitch(config.directTouch) { value -> onChange { it.copy(directTouch = value) } }
-            }
-            if (config.directTouch && !direct) {
-                ScText(
-                    "Direct touch needs Screen reading running and calibrated. Until then Scoped forwards your tap instead.",
-                    size = 11.sp,
-                    color = Ink.Accent,
-                    lineHeight = 14.sp
-                )
-            }
-            if (!direct) {
-                ScText(
-                    "Forward mode: Scoped taps the game for you. Android cancels that tap while another finger is moving (like the joystick), so it can fail then. Hold the ring for a moment to flip the sight if it ever disagrees with the game.",
-                    size = 11.sp,
-                    color = Ink.Muted,
-                    lineHeight = 14.sp
-                )
-                ScText("Taps to scope out", size = 12.sp, color = Ink.Muted)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(1, 2).forEach { value ->
-                        Chip(
-                            "$value",
-                            selected = config.unscopeTaps == value,
-                            onClick = { onChange { it.copy(unscopeTaps = value) } }
-                        )
-                    }
-                }
-            }
-            ScButton("Flip sight on/off state", onClick = onFlipScope, compact = true)
-        }
-
         if (config.screenReadingEnabled) {
-            ScText("Screen reading (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+            ScText("Screen reading (Recommended)", size = 14.sp, weight = FontWeight.SemiBold)
             if (!running) {
                 ScText(
                     "Screen reading is not running. Switch it on again in the Scoped app.",
@@ -338,8 +301,103 @@ private fun ControlsTab(
                     lineHeight = 14.sp
                 )
                 ScButton("Reset calibration", onClick = onResetCalibration, compact = true)
+
+                // Dynamic zoom is its own switch and its own calibration.
+                ScText("Dynamic zoom (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        ScText("Follow the zoom slider", size = 13.sp, weight = FontWeight.SemiBold)
+                        ScText(
+                            "The sight grows or shrinks with the game's zoom slider while you are scoped.",
+                            size = 11.sp,
+                            color = Ink.Muted,
+                            lineHeight = 14.sp
+                        )
+                    }
+                    ScSwitch(config.zoomEnabled) { value -> onChange { it.copy(zoomEnabled = value) } }
+                }
+                if (config.zoomEnabled) {
+                    val zoomReady = ScreenReaderStatus.zoomReady
+                    ScText(
+                        if (!zoomReady) "Slider not calibrated yet"
+                        else if (ScreenReaderStatus.zoomValue >= 0f)
+                            "Slider: ${(ScreenReaderStatus.zoomValue * 100).roundToInt()}%"
+                        else "Slider: not seen yet",
+                        size = 13.sp,
+                        weight = FontWeight.SemiBold,
+                        color = if (zoomReady) Ink.Text else Ink.Accent
+                    )
+                    if (ScreenReaderStatus.zoomDebug.isNotBlank()) {
+                        ScText(ScreenReaderStatus.zoomDebug, size = 10.sp, color = Ink.Muted)
+                    }
+                    ScText(
+                        "Scope in and hold the camera still. Drag the game's zoom slider fully UP and tap the first button, then fully DOWN and tap the second.",
+                        size = 11.sp,
+                        color = Ink.Muted,
+                        lineHeight = 14.sp
+                    )
+                    ScButton("Capture slider at TOP", onClick = { onCaptureZoom(true) }, compact = true)
+                    ScButton("Capture slider at BOTTOM", onClick = { onCaptureZoom(false) }, compact = true)
+                    LabeledSlider(
+                        label = "Zoom strength",
+                        valueText = "x%.1f".format(config.zoomStrength),
+                        value = config.zoomStrength,
+                        range = 1f..3f,
+                        onChange = { v -> onChange { it.copy(zoomStrength = v) } }
+                    )
+                    ScText(
+                        "How much bigger the sight gets at slider 100% (and smaller at 0%). 50% is normal size.",
+                        size = 11.sp,
+                        color = Ink.Muted,
+                        lineHeight = 14.sp
+                    )
+                    ScButton("Reset zoom calibration", onClick = onResetZoom, compact = true)
+                }
             }
         }
+        if (config.gameControlsEnabled) {
+            ScText("Scope button (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    ScText("Direct touch", size = 13.sp, weight = FontWeight.SemiBold)
+                    ScText(
+                        "Your finger goes straight to the game, so scoping while using the joystick works. The sight follows Screen reading.",
+                        size = 11.sp,
+                        color = Ink.Muted,
+                        lineHeight = 14.sp
+                    )
+                }
+                ScSwitch(config.directTouch) { value -> onChange { it.copy(directTouch = value) } }
+            }
+            if (config.directTouch && !direct) {
+                ScText(
+                    "Direct touch needs Screen reading running and calibrated. Until then Scoped forwards your tap instead.",
+                    size = 11.sp,
+                    color = Ink.Accent,
+                    lineHeight = 14.sp
+                )
+            }
+            if (!direct) {
+                ScText(
+                    "Forward mode: Scoped taps the game for you. Android cancels that tap while another finger is moving (like the joystick), so it can fail then. Hold the ring for a moment to flip the sight if it ever disagrees with the game.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
+                ScText("Taps to scope out", size = 12.sp, color = Ink.Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1, 2).forEach { value ->
+                        Chip(
+                            "$value",
+                            selected = config.unscopeTaps == value,
+                            onClick = { onChange { it.copy(unscopeTaps = value) } }
+                        )
+                    }
+                }
+            }
+            ScButton("Flip sight on/off state", onClick = onFlipScope, compact = true)
+        }
+
     }
 }
 

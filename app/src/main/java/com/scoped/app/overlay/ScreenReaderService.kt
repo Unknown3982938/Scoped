@@ -60,6 +60,14 @@ internal object ScreenReaderStatus {
     /** Milliseconds between checks (the tuner's speed slider). */
     @Volatile var intervalMs = 80L
 
+    // Dynamic zoom (kept separate from the scope detection above).
+    @Volatile var zoomEnabled = false
+    var zoomReady by mutableStateOf(false)
+    /** Last slider position seen, 0..1 (1 = top), or -1 when not seen. */
+    var zoomValue by mutableStateOf(-1f)
+    var zoomDebug by mutableStateOf("")
+    @Volatile var zoomVersion = 0
+
     /** Bumped when the calibration is cleared so a running reader reloads it. */
     @Volatile var calibrationVersion = 0
 }
@@ -80,6 +88,8 @@ class ScreenReaderService : Service() {
         private const val ACTION_START = "com.scoped.app.screenreader.START"
         private const val ACTION_STOP = "com.scoped.app.screenreader.STOP"
         private const val ACTION_SAMPLE = "com.scoped.app.screenreader.SAMPLE"
+        private const val ACTION_ZOOM = "com.scoped.app.screenreader.ZOOM"
+        private const val EXTRA_TOP = "top"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_RESULT_DATA = "resultData"
         private const val EXTRA_SCOPED = "scoped"
@@ -130,6 +140,23 @@ class ScreenReaderService : Service() {
                     .setAction(ACTION_SAMPLE)
                     .putExtra(EXTRA_SCOPED, scoped)
             )
+        }
+
+        /** Captures one frame of the zoom slider at its top or bottom end. */
+        fun recordZoom(context: Context, top: Boolean) {
+            if (!ScreenReaderStatus.running) return
+            context.startService(
+                Intent(context, ScreenReaderService::class.java)
+                    .setAction(ACTION_ZOOM)
+                    .putExtra(EXTRA_TOP, top)
+            )
+        }
+
+        fun resetZoom(context: Context) {
+            context.getSharedPreferences("scoped_zoom", Context.MODE_PRIVATE).edit().clear().apply()
+            ScreenReaderStatus.zoomReady = false
+            ScreenReaderStatus.zoomValue = -1f
+            ScreenReaderStatus.zoomVersion++
         }
 
         fun resetCalibration(context: Context) {
@@ -204,6 +231,8 @@ class ScreenReaderService : Service() {
         var checked = false
     }
 
+    private class ZoomJob(val top: Boolean, val startAt: Long)
+
     private val main = Handler(Looper.getMainLooper())
     private var worker: HandlerThread? = null
     private var workerHandler: Handler? = null
@@ -219,8 +248,12 @@ class ScreenReaderService : Service() {
     private var calX = -1f
     private var calY = -1f
     @Volatile private var capture: Capture? = null
+    @Volatile private var zoomJob: ZoomJob? = null
+    private var zoomTracker: ZoomTracker? = null
+    private var zoomLoadedVersion = -1
     private var lastAnalysisAt = 0L
     private var lastDebugAt = 0L
+    private var lastZoomDebugAt = 0L
     private var stable = ScopeReading.UNKNOWN
     private var candidate = ScopeReading.UNKNOWN
     private var candidateFrames = 0
@@ -244,6 +277,16 @@ class ScreenReaderService : Service() {
                         scoped,
                         SystemClock.elapsedRealtime() + CAPTURE_SETTLE_MS,
                         BURST_FRAMES
+                    )
+                }
+            }
+            ACTION_ZOOM -> {
+                if (projection == null) {
+                    toast("Screen reading is not running.")
+                } else {
+                    zoomJob = ZoomJob(
+                        command.getBooleanExtra(EXTRA_TOP, true),
+                        SystemClock.elapsedRealtime() + CAPTURE_SETTLE_MS
                     )
                 }
             }
@@ -307,6 +350,10 @@ class ScreenReaderService : Service() {
         ScreenReaderStatus.regionY = config.controlButtonY
         ScreenReaderStatus.tolerance = config.readerTolerance
         ScreenReaderStatus.intervalMs = config.readerIntervalMs.toLong()
+        ScreenReaderStatus.zoomEnabled = config.zoomEnabled
+        zoomTracker = ZoomTracker(this).also { it.load() }
+        zoomLoadedVersion = ScreenReaderStatus.zoomVersion
+        ScreenReaderStatus.zoomReady = zoomTracker?.ready == true
         reloadModel()
         ScreenReaderStatus.running = true
     }
@@ -340,6 +387,17 @@ class ScreenReaderService : Service() {
         } ?: return
         try {
             val now = SystemClock.elapsedRealtime()
+            val zj = zoomJob
+            if (zj != null) {
+                if (now < zj.startAt) return
+                zoomJob = null
+                val message = zoomTracker?.capture(zj.top, frameOf(image)) ?: "Zoom is not ready."
+                val ready = zoomTracker?.ready == true
+                main.post { ScreenReaderStatus.zoomReady = ready }
+                toast(message)
+                OverlayService.captureFinished()
+                return
+            }
             val job = capture
             val interval = if (job != null) CAPTURE_MS else ScreenReaderStatus.intervalMs
             if (now - lastAnalysisAt < interval) return
@@ -352,9 +410,39 @@ class ScreenReaderService : Service() {
                 recordCapture(job)
             } else {
                 detect(now)
+                if (ScreenReaderStatus.zoomEnabled && stable == ScopeReading.SCOPED) trackZoom(image, now)
             }
         } finally {
             image.close()
+        }
+    }
+
+    private fun frameOf(image: Image): ZoomFrame {
+        val plane = image.planes[0]
+        return ZoomFrame(plane.buffer, plane.rowStride, plane.pixelStride, image.width, image.height)
+    }
+
+    private fun trackZoom(image: Image, now: Long) {
+        val tracker = zoomTracker ?: return
+        if (zoomLoadedVersion != ScreenReaderStatus.zoomVersion) {
+            tracker.load()
+            zoomLoadedVersion = ScreenReaderStatus.zoomVersion
+            val ready = tracker.ready
+            main.post { ScreenReaderStatus.zoomReady = ready }
+        }
+        if (!tracker.ready) return
+        val result = tracker.track(frameOf(image)) ?: return
+        if (now - lastZoomDebugAt >= 250) {
+            lastZoomDebugAt = now
+            val text = if (result.value < 0f) "slider not found (match %.0f)".format(result.score)
+            else "slider %d%% (match %.0f)".format((result.value * 100).roundToInt(), result.score)
+            main.post { ScreenReaderStatus.zoomDebug = text }
+        }
+        if (result.value < 0f) return
+        val v = result.value
+        main.post {
+            ScreenReaderStatus.zoomValue = v
+            OverlayService.reportZoom(v)
         }
     }
 

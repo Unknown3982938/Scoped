@@ -97,6 +97,12 @@ class OverlayService : Service() {
             service.main.post { service.onReading(reading) }
         }
 
+        /** Called on the main thread with the zoom slider position, 0..1 (1 = top). */
+        internal fun reportZoom(value: Float) {
+            val service = live ?: return
+            service.main.post { service.onZoom(value) }
+        }
+
         /** Called by Screen reading (any thread) when a calibration burst has ended. */
         internal fun captureFinished() {
             val service = live ?: return
@@ -147,6 +153,20 @@ class OverlayService : Service() {
     private var settleUntil = 0L
     private var forwarding = false
     private var tapFailure = ""
+
+    // Dynamic zoom (Beta). Kept apart from the scope state above.
+    private var zoomValue = 0.5f
+    private var zoomTarget = 1f
+    private var zoomCurrent = 1f
+    private val zoomTick = object : Runnable {
+        override fun run() {
+            if (destroyed) return
+            zoomCurrent += (zoomTarget - zoomCurrent) * 0.35f
+            if (kotlin.math.abs(zoomTarget - zoomCurrent) < 0.003f) zoomCurrent = zoomTarget
+            sightView?.zoom = zoomCurrent
+            if (zoomCurrent != zoomTarget) main.postDelayed(this, 16)
+        }
+    }
     private var capturing = false
     private val captureTimeout = Runnable { finishCapture() }
     private var watcher: ForegroundWatcher? = null
@@ -317,7 +337,7 @@ class OverlayService : Service() {
 
     private fun sightSizePx(): Pair<Int, Int> {
         val height = (min(screenW / sightFrameAspectRatio, screenH.toFloat()) *
-            model.config.size).roundToInt().coerceAtLeast(dp(24))
+            model.config.size * zoomHeadroom()).roundToInt().coerceAtLeast(dp(24))
         val width = (height * sightFrameAspectRatio).roundToInt().coerceAtLeast(dp(24))
         return Pair(width, height)
     }
@@ -427,6 +447,11 @@ class OverlayService : Service() {
                         applyVisibility()
                     },
                     onFlipScope = { flipScope() },
+                    onCaptureZoom = { top -> captureZoom(top) },
+                    onResetZoom = {
+                        ScreenReaderService.resetZoom(this)
+                        toast("Zoom slider calibration cleared.")
+                    },
                     onAlignPreview = { on ->
                         if (model.alignPreview != on) {
                             model.alignPreview = on
@@ -504,6 +529,7 @@ class OverlayService : Service() {
         ScreenReaderStatus.regionY = c.controlButtonY
         ScreenReaderStatus.tolerance = c.readerTolerance
         ScreenReaderStatus.intervalMs = c.readerIntervalMs.toLong()
+        ScreenReaderStatus.zoomEnabled = c.zoomEnabled
     }
 
     @Suppress("DEPRECATION")
@@ -720,6 +746,45 @@ class OverlayService : Service() {
         }, 150)
     }
 
+    // --- Dynamic zoom (Beta) ---
+
+    private fun zoomHeadroom(): Float =
+        if (model.config.zoomEnabled) model.config.zoomStrength.coerceAtLeast(1f) else 1f
+
+    private fun onZoom(value: Float) {
+        if (!ready || destroyed || !model.config.zoomEnabled) return
+        zoomValue = value.coerceIn(0f, 1f)
+        recomputeZoom()
+    }
+
+    /** Slider 50% = normal size; 100% = strength x bigger; 0% = strength x smaller. Exponential. */
+    private fun recomputeZoom() {
+        val c = model.config
+        zoomTarget = if (c.zoomEnabled) {
+            Math.pow(c.zoomStrength.coerceAtLeast(1f).toDouble(), ((zoomValue - 0.5f) * 2f).toDouble())
+                .toFloat()
+        } else {
+            1f
+        }
+        main.removeCallbacks(zoomTick)
+        main.post(zoomTick)
+    }
+
+    private fun captureZoom(top: Boolean) {
+        if (!model.config.screenReadingEnabled || !ScreenReaderStatus.running) {
+            toast("Turn on Screen reading (Beta) in the Scoped app first.")
+            return
+        }
+        if (capturing) return
+        capturing = true
+        applyVisibility()
+        toast("Capturing zoom slider (" + (if (top) "TOP" else "BOTTOM") + "). Keep the camera still.")
+        main.postDelayed(captureTimeout, 7000)
+        main.postDelayed({
+            if (capturing && !destroyed) ScreenReaderService.recordZoom(this, top)
+        }, 150)
+    }
+
     private fun finishCapture() {
         main.removeCallbacks(captureTimeout)
         if (!capturing || destroyed) return
@@ -831,8 +896,13 @@ class OverlayService : Service() {
         model.config = new
         ConfigStore.save(this, new)
         if (new.activeSight != old.activeSight) loadActiveSight()
-        if (new.size != old.size || new.offsetX != old.offsetX || new.offsetY != old.offsetY) {
+        if (new.size != old.size || new.offsetX != old.offsetX || new.offsetY != old.offsetY ||
+            new.zoomEnabled != old.zoomEnabled || new.zoomStrength != old.zoomStrength
+        ) {
             applySightGeometry()
+        }
+        if (new.zoomEnabled != old.zoomEnabled || new.zoomStrength != old.zoomStrength) {
+            recomputeZoom()
         }
         if (new.opacity != old.opacity) sightView?.alpha = new.opacity
         if (new.gameControlsEnabled != old.gameControlsEnabled ||
@@ -842,7 +912,8 @@ class OverlayService : Service() {
         ) {
             applyGameControls()
         }
-        if (new.readerTolerance != old.readerTolerance ||
+        if (new.zoomEnabled != old.zoomEnabled ||
+            new.readerTolerance != old.readerTolerance ||
             new.readerIntervalMs != old.readerIntervalMs
         ) {
             publishRegion()
@@ -855,6 +926,7 @@ class OverlayService : Service() {
         val view = sightView ?: return
         val lp = sightLp ?: return
         val size = sightSizePx()
+        view.headroom = zoomHeadroom()
         lp.width = size.first
         lp.height = size.second
         lp.x = model.config.offsetX

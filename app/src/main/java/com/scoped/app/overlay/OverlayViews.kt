@@ -27,6 +27,20 @@ internal class SightView(context: Context) : View(context) {
     private var marks: List<SightMark> = emptyList()
     private var frameAspectRatio = 1f
 
+    /** Window is this many times bigger than the base sight, to leave room to grow (dynamic zoom). */
+    var headroom = 1f
+        set(value) {
+            field = value.coerceAtLeast(1f)
+            invalidate()
+        }
+
+    /** Extra scale from the zoom slider (1 = normal). */
+    var zoom = 1f
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     fun setSight(image: ImportedPng?, marks: List<SightMark>, frameAspectRatio: Float = 1f) {
         this.image = image
         this.marks = marks
@@ -35,7 +49,8 @@ internal class SightView(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        val scale = min(width / SIGHT_FRAME, height / (SIGHT_FRAME / frameAspectRatio))
+        val scale = min(width / SIGHT_FRAME, height / (SIGHT_FRAME / frameAspectRatio)) /
+            headroom * zoom
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(scale, scale)
