@@ -44,12 +44,26 @@ internal class SightView(context: Context) : View(context) {
     }
 }
 
+/**
+ * The scope button that sits over the game's own scope control.
+ *
+ * Outside edit mode it is invisible and only reports a tap (finger down and up on it, without
+ * wandering) or a long press (used to flip Scoped's idea of the scope state if it ever drifts).
+ * It follows a single pointer, so a second finger elsewhere (or a joystick finger the game owns)
+ * never confuses it. In edit mode it draws a ring and can be dragged.
+ */
 internal class ScopeControlButton(
     context: Context,
     private val onTap: () -> Unit,
+    private val onLongPress: () -> Unit,
     private val onMove: (Float, Float) -> Unit
 ) : View(context) {
     var editMode = false
+        set(value) {
+            field = value
+            cancelPress()
+            invalidate()
+        }
     var active = false
         set(value) {
             field = value
@@ -65,8 +79,20 @@ internal class ScopeControlButton(
         style = Paint.Style.STROKE
         strokeWidth = 2f * resources.displayMetrics.density
     }
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var pointerId = -1
+    private var downX = 0f
+    private var downY = 0f
     private var lastX = 0f
     private var lastY = 0f
+    private var longPressed = false
+    private var moved = false
+    private val longPress = Runnable {
+        if (pointerId != -1 && !moved) {
+            longPressed = true
+            onLongPress()
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
         if (!editMode) return
@@ -87,30 +113,63 @@ internal class ScopeControlButton(
         canvas.drawCircle(cx, cy, radius * 1.12f, mark)
     }
 
+    private fun cancelPress() {
+        removeCallbacks(longPress)
+        pointerId = -1
+        moved = false
+        longPressed = false
+    }
+
+    /** Screen position of one pointer. (getRawX(int) needs API 29; this works everywhere.) */
+    private fun rawX(event: MotionEvent, index: Int) = event.rawX - event.getX(0) + event.getX(index)
+    private fun rawY(event: MotionEvent, index: Int) = event.rawY - event.getY(0) + event.getY(index)
+
+    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                lastX = event.rawX
-                lastY = event.rawY
-                return true
+                cancelPress()
+                pointerId = event.getPointerId(0)
+                downX = event.rawX
+                downY = event.rawY
+                lastX = downX
+                lastY = downY
+                if (!editMode) postDelayed(longPress, LONG_PRESS_MS)
             }
-            MotionEvent.ACTION_MOVE -> if (editMode) {
-                val dx = event.rawX - lastX
-                val dy = event.rawY - lastY
-                if (dx != 0f || dy != 0f) {
-                    onMove(dx, dy)
+            MotionEvent.ACTION_MOVE -> {
+                val index = event.findPointerIndex(pointerId)
+                if (index < 0) return true
+                val x = rawX(event, index)
+                val y = rawY(event, index)
+                if (editMode) {
+                    val dx = x - lastX
+                    val dy = y - lastY
+                    if (dx != 0f || dy != 0f) onMove(dx, dy)
+                } else if (!moved && (abs(x - downX) > slop * 2 || abs(y - downY) > slop * 2)) {
+                    moved = true
+                    removeCallbacks(longPress)
                 }
-                lastX = event.rawX
-                lastY = event.rawY
-                return true
+                lastX = x
+                lastY = y
             }
-            MotionEvent.ACTION_UP -> {
-                if (!editMode) onTap()
-                return true
+            MotionEvent.ACTION_POINTER_UP -> {
+                // Only our own finger ends the press; other fingers are ignored.
+                if (event.getPointerId(event.actionIndex) == pointerId) finishPress(cancelled = false)
             }
-            MotionEvent.ACTION_CANCEL -> return true
+            MotionEvent.ACTION_UP -> finishPress(cancelled = false)
+            MotionEvent.ACTION_CANCEL -> finishPress(cancelled = true)
         }
         return true
+    }
+
+    private fun finishPress(cancelled: Boolean) {
+        val wasTap = pointerId != -1 && !moved && !longPressed && !editMode && !cancelled
+        cancelPress()
+        if (wasTap) onTap()
+    }
+
+    private companion object {
+        const val LONG_PRESS_MS = 700L
     }
 }
 

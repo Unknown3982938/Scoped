@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -83,10 +86,17 @@ internal fun TunerPanel(
     onEdit: (String) -> Unit,
     onUsageAccess: () -> Unit,
     onToggleControlsEdit: (Boolean) -> Unit,
-    onCaptureScopeSample: (Boolean) -> Unit
+    onCaptureScopeSample: (Boolean) -> Unit,
+    onResetCalibration: () -> Unit,
+    onFlipScope: () -> Unit,
+    onAlignPreview: (Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab.Sight) }
     val config = model.config
+
+    // While lining the sight up, show it even if it would normally wait for the scope.
+    LaunchedEffect(tab) { onAlignPreview(tab == Tab.Align) }
+    DisposableEffect(Unit) { onDispose { onAlignPreview(false) } }
     val shape = RoundedCornerShape(18.dp)
 
     Column(
@@ -155,7 +165,14 @@ internal fun TunerPanel(
                 Tab.Sight -> SightTab(model, config, onChange, onEdit)
                 Tab.Align -> AlignTab(config, onChange)
                 Tab.Look -> LookTab(model, config, onChange, onUsageAccess)
-                Tab.Controls -> ControlsTab(model, onToggleControlsEdit, onCaptureScopeSample)
+                Tab.Controls -> ControlsTab(
+                    model,
+                    onChange,
+                    onToggleControlsEdit,
+                    onCaptureScopeSample,
+                    onResetCalibration,
+                    onFlipScope
+                )
             }
         }
     }
@@ -164,60 +181,150 @@ internal fun TunerPanel(
 @Composable
 private fun ControlsTab(
     model: OverlayModel,
+    onChange: ((OverlayConfig) -> OverlayConfig) -> Unit,
     onToggleEdit: (Boolean) -> Unit,
-    onCaptureScopeSample: (Boolean) -> Unit
+    onCaptureScopeSample: (Boolean) -> Unit,
+    onResetCalibration: () -> Unit,
+    onFlipScope: () -> Unit
 ) {
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        ScText("Scoped controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
-        if (!model.config.gameControlsEnabled) {
+    val config = model.config
+    val context = LocalContext.current
+    val running = ScreenReaderStatus.running
+    val onN = ScreenReaderStatus.onSamples
+    val offN = ScreenReaderStatus.offSamples
+    val calibrated = remember(onN, offN, config.controlButtonX, config.controlButtonY, running) {
+        running && ScreenReaderService.isCalibrated(
+            context, config.controlButtonX, config.controlButtonY
+        )
+    }
+    val direct = config.directTouch && config.screenReadingEnabled && calibrated
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (!config.gameControlsEnabled && !config.screenReadingEnabled) {
             ScText(
-                "Enable Scoped scope controls in the app first.",
+                "Turn on Scope controls or Screen reading (Beta) in the Scoped app first.",
                 size = 12.sp,
                 color = Ink.Accent
             )
-        } else {
+            return@Column
+        }
+
+        // Where the button / sampled spot sits.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                ScText("Move button", size = 13.sp, weight = FontWeight.SemiBold)
+                ScText(
+                    "Drag the ring over the game's scope button. Screen reading watches this exact spot.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
+            }
+            ScSwitch(model.controlsEditing, onToggleEdit)
+        }
+
+        if (config.gameControlsEnabled) {
+            ScText("Scope button (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    ScText("Move controls", size = 13.sp, weight = FontWeight.SemiBold)
+                    ScText("Direct touch", size = 13.sp, weight = FontWeight.SemiBold)
                     ScText(
-                        "Drag the scope button over the game's scope control.",
+                        "Your finger goes straight to the game, so scoping while using the joystick works. The sight follows Screen reading.",
                         size = 11.sp,
                         color = Ink.Muted,
                         lineHeight = 14.sp
                     )
                 }
-                ScSwitch(model.controlsEditing, onToggleEdit)
+                ScSwitch(config.directTouch) { value -> onChange { it.copy(directTouch = value) } }
             }
-            ScText(
-                "Tap once to scope in. When scoped, one tap from Scoped sends the two taps War Thunder needs to unscope. Scoped does not read game content.",
-                size = 11.sp,
-                color = Ink.Muted,
-                lineHeight = 14.sp
-            )
-            ScText("Screen reading (Beta)", size = 13.sp, weight = FontWeight.SemiBold)
-            if (ScreenReaderStatus.running) {
-                ScButton(
-                    "Capture unscoped sample",
-                    onClick = { onCaptureScopeSample(false) },
-                    compact = true
-                )
-                ScButton(
-                    "Capture scoped sample",
-                    onClick = { onCaptureScopeSample(true) },
-                    compact = true
-                )
+            if (config.directTouch && !direct) {
                 ScText(
-                    "Set the game to each state before capturing. Samples stay on this device. Detection can be delayed or wrong during animation.",
+                    "Direct touch needs Screen reading running and calibrated. Until then Scoped forwards your tap instead.",
+                    size = 11.sp,
+                    color = Ink.Accent,
+                    lineHeight = 14.sp
+                )
+            }
+            if (!direct) {
+                ScText(
+                    "Forward mode: Scoped taps the game for you. Android cancels that tap while another finger is moving (like the joystick), so it can fail then. Hold the ring for a moment to flip the sight if it ever disagrees with the game.",
                     size = 11.sp,
                     color = Ink.Muted,
                     lineHeight = 14.sp
                 )
-            } else {
+                ScText("Taps to scope out", size = 12.sp, color = Ink.Muted)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(1, 2).forEach { value ->
+                        Chip(
+                            "$value",
+                            selected = config.unscopeTaps == value,
+                            onClick = { onChange { it.copy(unscopeTaps = value) } }
+                        )
+                    }
+                }
+            }
+            ScButton("Flip sight on/off state", onClick = onFlipScope, compact = true)
+        }
+
+        if (config.screenReadingEnabled) {
+            ScText("Screen reading (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+            if (!running) {
                 ScText(
-                    "Enable Screen reading (Beta) in the app settings first.",
+                    "Screen reading is not running. Switch it on again in the Scoped app.",
                     size = 11.sp,
-                    color = Ink.Muted
+                    color = Ink.Accent,
+                    lineHeight = 14.sp
                 )
+            } else {
+                val seen = when (ScreenReaderStatus.reading) {
+                    ScopeReading.SCOPED -> "scoped"
+                    ScopeReading.UNSCOPED -> "not scoped"
+                    ScopeReading.UNKNOWN -> "neither (menu or unknown screen)"
+                }
+                ScText(
+                    if (calibrated) "Seeing: $seen" else "Not calibrated yet",
+                    size = 13.sp,
+                    weight = FontWeight.SemiBold,
+                    color = if (calibrated) Ink.Text else Ink.Accent
+                )
+                if (ScreenReaderStatus.debug.isNotBlank()) {
+                    ScText(ScreenReaderStatus.debug, size = 10.sp, color = Ink.Muted)
+                }
+                ScText(
+                    "1. Put the ring on the game's scope button.\n2. Stand NOT scoped, tap the first button, look around until it finishes.\n3. Scope in, tap the second button, look around.\nRepeat in another spot for better results. Move the ring and you must capture again.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
+                ScButton(
+                    "Capture NOT scoped ($offN)",
+                    onClick = { onCaptureScopeSample(false) },
+                    compact = true
+                )
+                ScButton(
+                    "Capture SCOPED ($onN)",
+                    onClick = { onCaptureScopeSample(true) },
+                    compact = true
+                )
+                LabeledSlider(
+                    label = "Match tolerance",
+                    valueText = "${(config.readerTolerance * 100).roundToInt()}%",
+                    value = config.readerTolerance,
+                    range = 0f..1f,
+                    onChange = { v -> onChange { it.copy(readerTolerance = v) } }
+                )
+                ScText(
+                    "Lower hides the sight more readily in menus. Raise it if the sight vanishes while you are scoped.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
+                ScButton("Reset calibration", onClick = onResetCalibration, compact = true)
             }
         }
     }

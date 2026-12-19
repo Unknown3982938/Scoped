@@ -27,6 +27,16 @@ internal data class OverlayConfig(
     val autoHide: Boolean = false,
     val gameControlsEnabled: Boolean = false,
     val screenReadingEnabled: Boolean = false,
+    /**
+     * When true (and Screen reading is calibrated) the scope button never touches the game's
+     * input: every touch goes straight to the game, so multi-touch with the joystick works, and the
+     * sight follows what Screen reading sees.
+     */
+    val directTouch: Boolean = false,
+    /** How many taps Scoped forwards to leave the scope (some games need two). */
+    val unscopeTaps: Int = 1,
+    /** 0..1. Higher = Screen reading accepts screens that look less like the calibration. */
+    val readerTolerance: Float = 0.35f,
     val controlButtonX: Float = 0.91f,
     val controlButtonY: Float = 0.75f,
     val gamePackage: String = "",
@@ -52,6 +62,9 @@ internal object ConfigStore {
             autoHide = p.getBoolean("autoHide", d.autoHide),
             gameControlsEnabled = p.getBoolean("gameControlsEnabled", d.gameControlsEnabled),
             screenReadingEnabled = p.getBoolean("screenReadingEnabled", d.screenReadingEnabled),
+            directTouch = p.getBoolean("directTouch", d.directTouch),
+            unscopeTaps = p.getInt("unscopeTaps", d.unscopeTaps).coerceIn(1, 2),
+            readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
             controlButtonY = p.getFloat("controlButtonY", d.controlButtonY),
             gamePackage = p.getString("gamePackage", d.gamePackage) ?: d.gamePackage,
@@ -72,6 +85,9 @@ internal object ConfigStore {
             .putBoolean("autoHide", c.autoHide)
             .putBoolean("gameControlsEnabled", c.gameControlsEnabled)
             .putBoolean("screenReadingEnabled", c.screenReadingEnabled)
+            .putBoolean("directTouch", c.directTouch)
+            .putInt("unscopeTaps", c.unscopeTaps)
+            .putFloat("readerTolerance", c.readerTolerance)
             .putFloat("controlButtonX", c.controlButtonX)
             .putFloat("controlButtonY", c.controlButtonY)
             .putString("gamePackage", c.gamePackage)
@@ -108,6 +124,8 @@ internal class OverlayModel(initial: OverlayConfig) {
     var sights by mutableStateOf(emptyList<SightEntry>())
     var hasUsageAccess by mutableStateOf(false)
     var controlsEditing by mutableStateOf(false)
+    /** True while the Align tab is open: the sight is shown so it can be lined up. */
+    var alignPreview by mutableStateOf(false)
     /** True when the panel sits in the right half of the screen (so "hide" points right). */
     var panelOnRight by mutableStateOf(true)
 }

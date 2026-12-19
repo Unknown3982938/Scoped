@@ -17,6 +17,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
 import android.view.Gravity
@@ -57,8 +58,6 @@ class OverlayService : Service() {
         const val ACTION_TOGGLE_SIGHT = PREFIX + "TOGGLE_SIGHT"
         const val ACTION_SHOW_TUNER = PREFIX + "SHOW_TUNER"
         const val ACTION_RELOAD = PREFIX + "RELOAD"
-        private const val ACTION_SCOPE_STATE = PREFIX + "SCOPE_STATE"
-        private const val ACTION_SCOPE_SAMPLE = PREFIX + "SCOPE_SAMPLE"
         private const val ACTION_START = PREFIX + "START"
         private const val CHANNEL_ID = "scoped_overlay"
         private const val NOTIFICATION_ID = 17
@@ -83,14 +82,25 @@ class OverlayService : Service() {
             }
         }
 
-        fun reportScopeState(context: Context, scoped: Boolean) {
-            if (OverlayStatus.running) {
-                context.startService(
-                    Intent(context, OverlayService::class.java)
-                        .setAction(ACTION_SCOPE_STATE)
-                        .putExtra("scoped", scoped)
-                )
-            }
+        /** How long after a button press Screen reading is ignored (its frames may be stale). */
+        private const val SETTLE_MS = 900L
+        private const val TAP_START_DELAY_MS = 35L
+        private const val TAP_RETRY_MS = 60L
+        private const val TAP_ATTEMPTS = 4
+
+        @Volatile
+        private var live: OverlayService? = null
+
+        /** Called by Screen reading (any thread) with its debounced result. */
+        internal fun reportReading(reading: ScopeReading) {
+            val service = live ?: return
+            service.main.post { service.onReading(reading) }
+        }
+
+        /** Called by Screen reading (any thread) when a calibration burst has ended. */
+        internal fun captureFinished() {
+            val service = live ?: return
+            service.main.post { service.finishCapture() }
         }
     }
 
@@ -131,7 +141,13 @@ class OverlayService : Service() {
     private var hasSight = false
     private var sightFrameAspectRatio = 1f
     private var gameForeground = true
-    private var scopeTapInFlight = false
+
+    // Scope state. `scoped` is what the sight follows when the scope gate is on.
+    private var scoped = false
+    private var settleUntil = 0L
+    private var forwarding = false
+    private var capturing = false
+    private val captureTimeout = Runnable { finishCapture() }
     private var watcher: ForegroundWatcher? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -166,6 +182,7 @@ class OverlayService : Service() {
             return
         }
         ready = true
+        live = this
         OverlayStatus.running = true
         loadLibrary()
         scheduleWatcher()
@@ -191,16 +208,6 @@ class OverlayService : Service() {
                 scheduleWatcher()
                 applyVisibility()
             }
-            ACTION_SCOPE_STATE -> {
-                if (ScreenReaderStatus.running) {
-                    OverlayStatus.scopeControlActive = command.getBooleanExtra("scoped", false)
-                    scopeControlView?.active = OverlayStatus.scopeControlActive
-                    applyVisibility()
-                }
-            }
-            ACTION_SCOPE_SAMPLE -> {
-                captureScopeSample(command.getBooleanExtra("scoped", false))
-            }
         }
         return START_NOT_STICKY
     }
@@ -213,6 +220,8 @@ class OverlayService : Service() {
     override fun onDestroy() {
         destroyed = true
         ready = false
+        if (live === this) live = null
+        ScreenReaderStatus.paused = false
         main.removeCallbacksAndMessages(null)
         animator?.cancel()
         removeWindow(sightView)
@@ -408,16 +417,20 @@ class OverlayService : Service() {
                     onUsageAccess = { openUsageSettings() },
                     onToggleControlsEdit = { editing ->
                         model.controlsEditing = editing
-                        scopeControlView?.editMode = editing
-                        scopeControlView?.invalidate()
                         applyVisibility()
                     },
-                    onCaptureScopeSample = { scoped ->
-                        startService(
-                            Intent(this, OverlayService::class.java)
-                                .setAction(ACTION_SCOPE_SAMPLE)
-                                .putExtra("scoped", scoped)
-                        )
+                    onCaptureScopeSample = { target -> captureScopeSample(target) },
+                    onResetCalibration = {
+                        ScreenReaderService.resetCalibration(this)
+                        toast("Screen reading calibration cleared.")
+                        applyVisibility()
+                    },
+                    onFlipScope = { flipScope() },
+                    onAlignPreview = { on ->
+                        if (model.alignPreview != on) {
+                            model.alignPreview = on
+                            applyVisibility()
+                        }
                     }
                 )
             }
@@ -456,15 +469,52 @@ class OverlayService : Service() {
         if (dock != Dock.EXPANDED) placeNotch(dock)
     }
 
+    // ---------------------------------------------------------------------------------------
+    // Scope button, scope state and Screen reading
+    //
+    // Two independent features feed one flag, `scoped`, which decides whether the sight shows:
+    //  - Scope controls: a button over the game's scope button. In "forward" mode it swallows the
+    //    touch and re-sends a tap to the game through the accessibility service, then flips
+    //    `scoped`. In "direct touch" mode it never takes a touch at all.
+    //  - Screen reading: tells us what the game looks like, and overrides `scoped` with it.
+    // ---------------------------------------------------------------------------------------
+
+    private fun controlWindowWanted(): Boolean {
+        val c = model.config
+        return c.gameControlsEnabled || c.screenReadingEnabled
+    }
+
+    /** Screen reading is running and calibrated for the button's current position. */
+    private fun readerUsable(): Boolean {
+        val c = model.config
+        return c.screenReadingEnabled && ScreenReaderStatus.running &&
+            ScreenReaderService.isCalibrated(this, c.controlButtonX, c.controlButtonY)
+    }
+
+    /** Direct touch only makes sense (and is only used) while Screen reading can supply the state. */
+    private fun directTouch(): Boolean = model.config.directTouch && readerUsable()
+
+    /** When false the sight is always shown; when true it follows [scoped]. */
+    private fun scopeGateOn(): Boolean = model.config.gameControlsEnabled || readerUsable()
+
+    private fun publishRegion() {
+        val c = model.config
+        ScreenReaderStatus.regionX = c.controlButtonX
+        ScreenReaderStatus.regionY = c.controlButtonY
+        ScreenReaderStatus.tolerance = c.readerTolerance
+    }
+
+    @Suppress("DEPRECATION")
     private fun applyGameControls() {
         if (!::wm.isInitialized || destroyed) return
-        if (!model.config.gameControlsEnabled) {
+        publishRegion()
+        if (!controlWindowWanted()) {
             model.controlsEditing = false
             removeWindow(scopeControlView)
             scopeControlView = null
             scopeControlLp = null
-            OverlayStatus.scopeControlActive = false
             applySightGeometry()
+            applyVisibility()
             return
         }
 
@@ -472,19 +522,26 @@ class OverlayService : Service() {
             val buttonSize = dp(58)
             val button = ScopeControlButton(
                 this,
-                onTap = { dispatchScopeButton() },
+                onTap = { onScopeButtonTap() },
+                onLongPress = { flipScope() },
                 onMove = { dx, dy -> moveGameControl(dx, dy) }
             )
-            button.editMode = model.controlsEditing
-            button.active = OverlayStatus.scopeControlActive
+            button.active = scoped
+            // SPLIT_TOUCH lets a second finger reach this window while another finger is already
+            // down on the game. The alpha cap matters on Android 12+: a window above another app
+            // that is more than 80% opaque makes the system block touches (including our own
+            // forwarded tap) from reaching the app underneath, even when it is not touchable.
             val lp = overlayParams(
                 buttonSize,
                 buttonSize,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_SPLIT_TOUCH
             )
+            if (Build.VERSION.SDK_INT >= 31) lp.alpha = 0.79f
             lp.gravity = Gravity.TOP or Gravity.START
             lp.title = "Scoped game scope button"
             placeControl(lp, model.config.controlButtonX, model.config.controlButtonY)
+            button.visibility = View.INVISIBLE
             wm.addView(button, lp)
             scopeControlView = button
             scopeControlLp = lp
@@ -505,18 +562,28 @@ class OverlayService : Service() {
         lp.x = (lp.x + dx.roundToInt()).coerceIn(0, screenW - lp.width)
         lp.y = (lp.y + dy.roundToInt()).coerceIn(0, screenH - lp.height)
         safeUpdate(view, lp)
-        val config = model.config
-        val next = config.copy(
+        val next = model.config.copy(
             controlButtonX = (lp.x + lp.width / 2f) / screenW,
             controlButtonY = (lp.y + lp.height / 2f) / screenH
         )
         model.config = next
         ConfigStore.save(this, next)
+        publishRegion()
     }
 
-    private fun setGameControlsTouchable(touchable: Boolean) {
+    /**
+     * Decides, in one place, whether the control window is on screen and whether it takes touches.
+     * It takes touches only when it is a forwarding button (or being moved), and never while it is
+     * in the middle of forwarding, so the forwarded tap lands on the game and not on this window.
+     */
+    private fun applyControlWindow() {
         val view = scopeControlView ?: return
         val lp = scopeControlLp ?: return
+        val c = model.config
+        val editing = model.controlsEditing
+        val visible = gameForeground && !capturing &&
+            (editing || (c.gameControlsEnabled && !directTouch()))
+        val touchable = visible && (editing || !forwarding)
         val flags = if (touchable) {
             lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         } else {
@@ -526,78 +593,147 @@ class OverlayService : Service() {
             lp.flags = flags
             safeUpdate(view, lp)
         }
+        view.editMode = editing
+        view.active = scoped
+        val visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        if (view.visibility != visibility) view.visibility = visibility
     }
 
-    private fun dispatchScopeButton() {
-        if (scopeTapInFlight) return
+    private fun setScoped(value: Boolean) {
+        if (scoped == value) return
+        scoped = value
+        OverlayStatus.scopeControlActive = value
+        applyVisibility()
+    }
+
+    /** Manual resync, for when Scoped's idea of the state and the game's have drifted apart. */
+    private fun flipScope() {
+        settleUntil = SystemClock.uptimeMillis() + SETTLE_MS
+        setScoped(!scoped)
+        toast(if (scoped) "Sight state set to: scoped" else "Sight state set to: not scoped")
+    }
+
+    /** Debounced result from Screen reading (already on the main thread). */
+    private fun onReading(reading: ScopeReading) {
+        if (!ready || destroyed || !readerUsable() || forwarding) return
+        if (SystemClock.uptimeMillis() < settleUntil) return
+        // Anything that is not clearly "scoped" (including menus and loading screens) hides the sight.
+        setScoped(reading == ScopeReading.SCOPED)
+    }
+
+    // --- Forward mode ---
+
+    private fun onScopeButtonTap() {
+        val c = model.config
+        if (forwarding || capturing || model.controlsEditing) return
+        if (!c.gameControlsEnabled || directTouch()) return
         if (!GameInputAccessibilityService.connected()) {
             toast("Enable Scoped game controls in Android Accessibility settings.")
-            startActivity(Perms.accessibilitySettings())
+            try {
+                startActivity(Perms.accessibilitySettings())
+            } catch (ignored: Exception) {
+            }
             return
         }
-        val lp = scopeControlLp ?: return
-        val x = lp.x + lp.width / 2f
-        val y = lp.y + lp.height / 2f
-        val wasScoped = OverlayStatus.scopeControlActive
-        val tapCount = if (wasScoped) 2 else 1
-        scopeTapInFlight = true
-        setGameControlsTouchable(false)
-
-        fun sendTap(index: Int) {
-            val accepted = GameInputAccessibilityService.tap(x, y) { completed ->
-                main.post {
-                    if (destroyed) return@post
-                    if (!completed) {
-                        scopeTapInFlight = false
-                        toast("Android cancelled the scope-button gesture.")
-                        setGameControlsTouchable(true)
-                        return@post
-                    }
-                    if (index + 1 < tapCount) {
-                        main.postDelayed({ sendTap(index + 1) }, 250)
-                    } else {
-                        scopeTapInFlight = false
-                        if (!ScreenReaderStatus.running) {
-                            OverlayStatus.scopeControlActive = !wasScoped
-                            scopeControlView?.active = !wasScoped
-                        }
-                        applyVisibility()
-                        setGameControlsTouchable(true)
-                    }
-                }
-            }
-            if (!accepted) {
-                scopeTapInFlight = false
-                toast("Android did not accept the scope-button gesture.")
-                setGameControlsTouchable(true)
-            }
-        }
-
-        main.postDelayed({ sendTap(0) }, 40)
+        val taps = if (scoped) c.unscopeTaps.coerceIn(1, 2) else 1
+        forwarding = true
+        // Let the window stop taking touches first, so the tap goes to the game beneath it.
+        applyControlWindow()
+        main.postDelayed({ sendForwardedTap(0, taps, 0) }, TAP_START_DELAY_MS)
     }
 
-    private fun captureScopeSample(scoped: Boolean) {
-        if (!model.config.screenReadingEnabled || !ScreenReaderStatus.running) {
-            toast("Enable Screen reading (Beta) in the app first.")
+    private fun sendForwardedTap(index: Int, taps: Int, attempt: Int) {
+        if (destroyed) return
+        val lp = scopeControlLp
+        if (lp == null) {
+            finishForward(false)
             return
         }
-        val sightVisibility = sightView?.visibility
-        val controlVisibility = scopeControlView?.visibility
-        val panelVisibility = panelHost?.visibility
-        sightView?.visibility = View.INVISIBLE
-        scopeControlView?.visibility = View.INVISIBLE
-        panelHost?.visibility = View.INVISIBLE
-        main.postDelayed({
-            ScreenReaderService.recordSample(this, scoped)
-            main.postDelayed({
-                if (!destroyed) {
-                    sightView?.visibility = sightVisibility ?: View.INVISIBLE
-                    scopeControlView?.visibility = controlVisibility ?: View.INVISIBLE
-                    panelHost?.visibility = panelVisibility ?: View.INVISIBLE
-                    applyVisibility()
+        val x = lp.x + lp.width / 2f
+        val y = lp.y + lp.height / 2f
+
+        fun retryOrFail() {
+            if (attempt + 1 < TAP_ATTEMPTS) {
+                main.postDelayed({ sendForwardedTap(index, taps, attempt + 1) }, TAP_RETRY_MS)
+            } else {
+                finishForward(false)
+            }
+        }
+
+        val queued = GameInputAccessibilityService.tap(x, y) { completed ->
+            main.post {
+                if (destroyed) return@post
+                when {
+                    completed && index + 1 < taps ->
+                        main.postDelayed({ sendForwardedTap(index + 1, taps, 0) }, 220)
+                    completed -> finishForward(true)
+                    else -> retryOrFail()
                 }
-            }, 500)
-        }, 120)
+            }
+        }
+        if (!queued) retryOrFail()
+    }
+
+    private fun finishForward(success: Boolean) {
+        forwarding = false
+        if (success) {
+            settleUntil = SystemClock.uptimeMillis() + SETTLE_MS
+            setScoped(!scoped)
+        } else {
+            toast(
+                "Android dropped the tap. It cancels injected taps while another finger is moving " +
+                    "(like the joystick). Use Direct touch with Screen reading to avoid this."
+            )
+        }
+        applyControlWindow()
+        applyVisibility()
+    }
+
+    // --- Calibration ---
+
+    private fun captureScopeSample(target: Boolean) {
+        if (!model.config.screenReadingEnabled || !ScreenReaderStatus.running) {
+            toast("Turn on Screen reading (Beta) in the Scoped app first.")
+            return
+        }
+        if (model.controlsEditing) {
+            toast("Turn off \"Move button\" first.")
+            return
+        }
+        if (capturing) return
+        capturing = true
+        // Hides the tuner and the ring so they are not in the frames being learned from.
+        applyVisibility()
+        toast(
+            (if (target) "Capturing SCOPED" else "Capturing NOT scoped") +
+                ". Keep the game in that state and look around for 2 seconds."
+        )
+        main.postDelayed(captureTimeout, 7000)
+        main.postDelayed({
+            if (capturing && !destroyed) ScreenReaderService.recordSample(this, target)
+        }, 150)
+    }
+
+    private fun finishCapture() {
+        main.removeCallbacks(captureTimeout)
+        if (!capturing || destroyed) return
+        capturing = false
+        applyVisibility()
+    }
+
+    private fun panelCoversRegion(): Boolean {
+        val lp = panelLp ?: return false
+        if (dock != Dock.EXPANDED || panelHost?.visibility != View.VISIBLE) return false
+        val c = model.config
+        val r = dp(34)
+        val bx = (screenW * c.controlButtonX).roundToInt()
+        val by = (screenH * c.controlButtonY).roundToInt()
+        return bx + r > lp.x && bx - r < lp.x + panelW && by + r > lp.y && by - r < lp.y + panelH
+    }
+
+    /** Screen reading holds still while its sampled area is being edited or is hidden behind the tuner. */
+    private fun updateReaderPause() {
+        ScreenReaderStatus.paused = model.controlsEditing || panelCoversRegion()
     }
 
     private fun removeWindow(view: View?) {
@@ -628,18 +764,21 @@ class OverlayService : Service() {
         if (view.visibility != visibility) view.visibility = visibility
     }
 
-    /** One place decides what is on screen, from the dock state and the game-in-front check. */
+    /** One place decides what is on screen, from the dock state, scope state and game-in-front check. */
     private fun applyVisibility() {
         if (!ready || destroyed) return
         val show = gameForeground
         val c = model.config
-        val scopeActive = !c.gameControlsEnabled || OverlayStatus.scopeControlActive
+        val previewing = model.alignPreview && dock == Dock.EXPANDED
+        val scopeActive = previewing || !scopeGateOn() || scoped
         sightView?.visibility =
             if (show && c.sightVisible && hasSight && scopeActive) View.VISIBLE else View.INVISIBLE
-        setWindowActive(panelHost, panelLp, show && (dock == Dock.EXPANDED || animating))
-        setWindowActive(notchView, notchLp, show && dock != Dock.EXPANDED && !animating)
-        val controlsVisible = show && c.gameControlsEnabled
-        setWindowActive(scopeControlView, scopeControlLp, controlsVisible)
+        setWindowActive(panelHost, panelLp, show && !capturing && (dock == Dock.EXPANDED || animating))
+        setWindowActive(
+            notchView, notchLp, show && !capturing && dock != Dock.EXPANDED && !animating
+        )
+        applyControlWindow()
+        updateReaderPause()
     }
 
     private fun relayout() {
@@ -691,11 +830,13 @@ class OverlayService : Service() {
         }
         if (new.opacity != old.opacity) sightView?.alpha = new.opacity
         if (new.gameControlsEnabled != old.gameControlsEnabled ||
+            new.screenReadingEnabled != old.screenReadingEnabled ||
             new.controlButtonX != old.controlButtonX ||
             new.controlButtonY != old.controlButtonY
         ) {
             applyGameControls()
         }
+        if (new.readerTolerance != old.readerTolerance) publishRegion()
         if (new.autoHide != old.autoHide || new.gamePackage != old.gamePackage) scheduleWatcher()
         applyVisibility()
     }
@@ -918,6 +1059,7 @@ class OverlayService : Service() {
             lp.y = panelYf.roundToInt()
             safeUpdate(host, lp)
             model.panelOnRight = panelXf + panelW / 2f > screenW / 2f
+            updateReaderPause()
         }
 
         override fun onRelease(vx: Float, vy: Float) {
