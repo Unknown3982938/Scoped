@@ -24,6 +24,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import com.scoped.app.overlay.CalibrationBackup
 import com.scoped.app.overlay.ConfigStore
 import com.scoped.app.overlay.GameFinder
 import com.scoped.app.overlay.OverlayConfig
@@ -167,6 +168,38 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
         permissionTick++
     }
 
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            try {
+                context.contentResolver.openOutputStream(uri)?.use {
+                    it.write(CalibrationBackup.export(context).toByteArray(Charsets.UTF_8))
+                }
+                toast("Calibration saved.")
+            } catch (e: Exception) {
+                toast("Could not save: ${e.message}")
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            try {
+                val text = context.contentResolver.openInputStream(uri)?.use {
+                    it.readBytes().toString(Charsets.UTF_8)
+                } ?: ""
+                toast(CalibrationBackup.import(context, text))
+                config = ConfigStore.load(context)
+                OverlayService.reload(context)
+                permissionTick++
+            } catch (e: Exception) {
+                toast("Could not load: ${e.message}")
+            }
+        }
+    }
+
     val perms = remember(resumeTick, permissionTick, ScreenReaderStatus.running) {
         PermState(
             overlay = Perms.canOverlay(context),
@@ -304,6 +337,8 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                 onEnableGameInput = {
                     context.startActivity(Perms.accessibilitySettings())
                 },
+                onExportCalibration = { exportLauncher.launch("scoped-calibration.json") },
+                onImportCalibration = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                 onScreenReading = { enabled ->
                     if (enabled) {
                         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)

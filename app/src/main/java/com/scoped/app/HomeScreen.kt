@@ -76,7 +76,9 @@ internal class HomeCallbacks(
     val onAutoHide: (Boolean) -> Unit,
     val onGameControls: (Boolean) -> Unit,
     val onEnableGameInput: () -> Unit,
-    val onScreenReading: (Boolean) -> Unit
+    val onScreenReading: (Boolean) -> Unit,
+    val onExportCalibration: () -> Unit,
+    val onImportCalibration: () -> Unit
 )
 
 @Composable
@@ -419,6 +421,21 @@ private fun SettingsCard(
         }
         if (!perms.gameInput) {
             ScButton("Enable touch input", onClick = callbacks.onEnableGameInput, compact = true)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                ScText("Calibration backup", size = 14.sp, weight = FontWeight.SemiBold)
+                ScText(
+                    "Calibration is remembered between sessions. Save it to a file to keep it through an uninstall or on a new phone.",
+                    size = 12.sp,
+                    color = Ink.Muted,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ScButton("Save to file", onClick = callbacks.onExportCalibration, compact = true)
+            ScButton("Load from file", onClick = callbacks.onImportCalibration, compact = true)
         }
         ScText(
             "Beta uses Android screen capture to compare a few averaged colours locally (around the scope button and the screen edges). It may use battery or misread animated screens; protected content may be unavailable. No screenshots are saved or uploaded. Forwarded taps are cancelled by Android while another finger is moving (the joystick). To scope while moving, turn on Direct touch in the in-game Controls tab with Screen reading calibrated.",
