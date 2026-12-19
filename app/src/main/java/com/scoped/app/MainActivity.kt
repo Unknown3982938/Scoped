@@ -1,68 +1,250 @@
 package com.scoped.app
 
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import com.scoped.app.overlay.ConfigStore
+import com.scoped.app.overlay.GameFinder
+import com.scoped.app.overlay.OverlayConfig
+import com.scoped.app.overlay.OverlayService
+import com.scoped.app.overlay.OverlayStatus
+import com.scoped.app.overlay.Perms
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+
+    companion object {
+        /** Intent extra: open the editor for the sight with this name. */
+        const val EXTRA_EDIT_SIGHT = "com.scoped.app.EDIT_SIGHT"
+    }
+
+    private val resumeTick = mutableIntStateOf(0)
+    private val pendingEdit = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
+        pendingEdit.value = intent?.getStringExtra(EXTRA_EDIT_SIGHT)
         setContent {
             ScopedTheme {
-                ScopedHome()
+                ScopedApp(resumeTick.intValue, pendingEdit)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingEdit.value = intent.getStringExtra(EXTRA_EDIT_SIGHT)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick.intValue = resumeTick.intValue + 1
     }
 }
 
 @Composable
-private fun ScopedTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = darkColorScheme(),
-        content = content
-    )
-}
+internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val directory = remember { ProjectStore.directory(context.filesDir) }
 
-@Composable
-private fun ScopedHome() {
-    Surface(
-        modifier = Modifier.fillMaxSize(),
-        color = MaterialTheme.colorScheme.background
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                text = "SCOPED",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "Android foundation · v0.1.0",
-                style = MaterialTheme.typography.bodyLarge
-            )
-            Text(
-                text = "Project initialized. Workspace coming next.",
-                modifier = Modifier.padding(top = 12.dp),
-                style = MaterialTheme.typography.bodyMedium
-            )
+    var library by remember { mutableStateOf(emptyList<LibraryItem>()) }
+    var config by remember { mutableStateOf(ConfigStore.load(context)) }
+    var editing by remember { mutableStateOf<SightProject?>(null) }
+    var loaded by remember { mutableStateOf(false) }
+    var permissionTick by remember { mutableIntStateOf(0) }
+
+    fun toast(message: String) = Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+
+    /** Reads the saved config fresh, applies [block], saves, and tells a running overlay. */
+    fun edit(block: (OverlayConfig) -> OverlayConfig) {
+        val next = block(ConfigStore.load(context))
+        ConfigStore.save(context, next)
+        config = next
+        OverlayService.reload(context)
+    }
+
+    suspend fun reloadLibrary() {
+        library = withContext(Dispatchers.IO) {
+            ProjectStore.loadAll(directory).map {
+                LibraryItem(it, renderSightBitmap(it.image, it.marks, 320).asImageBitmap())
+            }
         }
+        loaded = true
+    }
+
+    // First run: add the example sights and pick the game if it is installed.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) {
+            if (!ConfigStore.isSeeded(context)) {
+                Samples.all().reversed().forEach {
+                    ProjectStore.save(directory, it)
+                    Thread.sleep(20)
+                }
+                ConfigStore.markSeeded(context)
+            }
+        }
+        reloadLibrary()
+        val current = ConfigStore.load(context)
+        if (current.gamePackage.isBlank()) {
+            val detected = withContext(Dispatchers.IO) { GameFinder.detectWarThunder(context) }
+            if (detected != null) edit { it.copy(gamePackage = detected.packageName) }
+        }
+        val first = library.firstOrNull()
+        if (first != null && library.none { it.project.name == ConfigStore.load(context).activeSight }) {
+            edit { it.copy(activeSight = first.project.name) }
+        }
+    }
+
+    // Coming back from a settings screen (or the game): refresh permissions and settings.
+    LaunchedEffect(resumeTick) {
+        config = ConfigStore.load(context)
+        if (loaded) reloadLibrary()
+        OverlayService.reload(context)
+    }
+
+    // The tuner's "Edit in Scoped" button.
+    val pending = pendingEdit.value
+    LaunchedEffect(pending, loaded) {
+        if (pending != null && loaded) {
+            library.firstOrNull { it.project.name == pending }?.let { editing = it.project }
+            pendingEdit.value = null
+        }
+    }
+
+    val notificationLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { permissionTick++ }
+
+    val perms = remember(resumeTick, permissionTick) {
+        PermState(
+            overlay = Perms.canOverlay(context),
+            notifications = Perms.notificationsGranted(context),
+            usage = Perms.hasUsageAccess(context)
+        )
+    }
+    val gameLabel = remember(config.gamePackage, resumeTick) {
+        GameFinder.labelFor(context, config.gamePackage)
+    }
+
+    fun startOverlay(): Boolean {
+        if (!Perms.canOverlay(context)) {
+            toast("Allow display over other apps first.")
+            return false
+        }
+        return try {
+            OverlayService.start(context)
+            true
+        } catch (e: Exception) {
+            Toast.makeText(context, "Could not start the overlay: ${e.message}", Toast.LENGTH_LONG).show()
+            false
+        }
+    }
+
+    val editingProject = editing
+    if (editingProject != null) {
+        EditorScreen(
+            project = editingProject,
+            onSave = { project ->
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { ProjectStore.save(directory, project) }
+                        reloadLibrary()
+                        OverlayService.reload(context)
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onUse = { project ->
+                scope.launch {
+                    try {
+                        withContext(Dispatchers.IO) { ProjectStore.save(directory, project) }
+                        reloadLibrary()
+                        edit { it.copy(activeSight = project.name) }
+                        toast("\u201C${project.name}\u201D is now your active sight")
+                    } catch (e: Exception) {
+                        Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onExit = { editing = null }
+        )
+    } else {
+        HomeScreen(
+            library = library,
+            config = config,
+            perms = perms,
+            gameLabel = gameLabel,
+            callbacks = HomeCallbacks(
+                onCreate = { name -> editing = SightProject(name) },
+                onEdit = { editing = it },
+                onDelete = { name ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) { ProjectStore.delete(directory, name) }
+                        reloadLibrary()
+                        if (ConfigStore.load(context).activeSight == name) {
+                            val next = library.firstOrNull()?.project?.name ?: ""
+                            edit { it.copy(activeSight = next) }
+                        } else {
+                            OverlayService.reload(context)
+                        }
+                    }
+                },
+                onUse = { name -> edit { it.copy(activeSight = name) } },
+                onStartStop = {
+                    if (OverlayStatus.running) OverlayService.stop(context) else startOverlay()
+                },
+                onLaunchGame = {
+                    if (!OverlayStatus.running) startOverlay()
+                    if (!GameFinder.launch(context, config.gamePackage)) {
+                        toast("Could not open the game. Choose it again in Settings.")
+                    }
+                },
+                onGrantOverlay = { context.startActivity(Perms.overlaySettings(context)) },
+                onGrantNotifications = {
+                    if (Build.VERSION.SDK_INT >= 33) {
+                        notificationLauncher.launch("android.permission.POST_NOTIFICATIONS")
+                    } else {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        )
+                    }
+                },
+                onGrantUsage = { context.startActivity(Perms.usageAccessSettings()) },
+                onPickGame = { packageName -> edit { it.copy(gamePackage = packageName) } },
+                onAutoHide = { value ->
+                    edit { it.copy(autoHide = value) }
+                    if (value && !perms.usage) toast("Allow Usage access in Setup so Scoped can tell when the game is open.")
+                }
+            )
+        )
     }
 }

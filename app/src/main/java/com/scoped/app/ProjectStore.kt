@@ -4,68 +4,82 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Base64
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
 
-internal data class SightMark(
-    val type: String,
-    val points: List<Offset>,
-    val color: Int = 0xFFFFFFFF.toInt(),
-    val strokeWidth: Float = 3f,
-    val text: String = ""
-)
-
-internal data class SightProject(
-    val name: String,
-    val image: ImportedPng? = null,
-    val marks: List<SightMark> = emptyList()
-)
-
+/** Saves and loads sight projects as small JSON files in the app's private storage. */
 internal object ProjectStore {
     private const val VERSION = 1
 
-    fun list(directory: File): List<String> =
+    fun directory(filesDir: File): File = File(filesDir, "projects")
+
+    private fun projectFiles(directory: File): List<File> =
         directory.listFiles { file -> file.isFile && file.extension == "scoped" }
             ?.sortedByDescending { it.lastModified() }
-            ?.map { JSONObject(it.readText()).getString("name") }
             .orEmpty()
+
+    /** Every readable project, newest first. Corrupt files are skipped rather than crashing. */
+    fun loadAll(directory: File): List<SightProject> =
+        projectFiles(directory).mapNotNull { file ->
+            try {
+                parse(file)
+            } catch (ignored: Exception) {
+                null
+            }
+        }
+
+    fun exists(directory: File, name: String): Boolean =
+        loadAll(directory).any { it.name == name }
+
+    fun delete(directory: File, name: String) {
+        projectFiles(directory).forEach { file ->
+            val matches = try {
+                JSONObject(file.readText()).optString("name") == name
+            } catch (ignored: Exception) {
+                false
+            }
+            if (matches) file.delete()
+        }
+    }
 
     fun save(directory: File, project: SightProject) {
         check(directory.exists() || directory.mkdirs()) { "Could not create project directory." }
-        val projectName = project.name.trim().ifBlank { "Untitled Project" }
+        val projectName = project.name.trim().ifBlank { "Untitled Sight" }
         val image = project.image
         val json = JSONObject()
             .put("version", VERSION)
             .put("name", projectName)
             .put("image", image?.let {
-                val output = java.io.ByteArrayOutputStream()
+                val output = ByteArrayOutputStream()
                 check(it.bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, output)) {
                     "Could not encode project image."
                 }
                 JSONObject()
                     .put("data", Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP))
-                    .put("x", it.x)
-                    .put("y", it.y)
-                    .put("width", it.width)
-                    .put("height", it.height)
+                    .put("x", it.x.toDouble())
+                    .put("y", it.y.toDouble())
+                    .put("width", it.width.toDouble())
+                    .put("height", it.height.toDouble())
             })
             .put("marks", JSONArray().apply {
                 project.marks.forEach { mark ->
-                    put(JSONObject()
-                        .put("type", mark.type)
-                        .put("color", mark.color)
-                        .put("strokeWidth", mark.strokeWidth)
-                        .put("text", mark.text)
-                        .put("points", JSONArray().apply {
-                            mark.points.forEach { point ->
-                                put(JSONArray().put(point.x).put(point.y))
-                            }
-                        }))
+                    put(
+                        JSONObject()
+                            .put("type", mark.type)
+                            .put("color", mark.color)
+                            .put("strokeWidth", mark.strokeWidth.toDouble())
+                            .put("text", mark.text)
+                            .put("points", JSONArray().apply {
+                                mark.points.forEach { point ->
+                                    put(JSONArray().put(point.x.toDouble()).put(point.y.toDouble()))
+                                }
+                            })
+                    )
                 }
             })
         val fileName = MessageDigest.getInstance("SHA-256")
@@ -74,16 +88,17 @@ internal object ProjectStore {
         val file = File(directory, "$fileName.scoped")
         val temporary = File(directory, "${file.name}.tmp")
         temporary.writeText(json.toString())
+        if (file.exists()) file.delete()
         check(temporary.renameTo(file)) {
             temporary.delete()
             "Could not save project."
         }
     }
 
-    fun load(directory: File, name: String): SightProject {
-        val file = directory.listFiles { item -> item.extension == "scoped" }
-            ?.firstOrNull { JSONObject(it.readText()).optString("name") == name }
-            ?: error("Project not found.")
+    fun load(directory: File, name: String): SightProject =
+        loadAll(directory).firstOrNull { it.name == name } ?: error("Sight not found.")
+
+    private fun parse(file: File): SightProject {
         val json = JSONObject(file.readText())
         require(json.optInt("version") == VERSION) { "This project version is not supported." }
         val imageJson = json.optJSONObject("image")
