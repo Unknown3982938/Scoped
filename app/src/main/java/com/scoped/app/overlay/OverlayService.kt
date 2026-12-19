@@ -146,6 +146,7 @@ class OverlayService : Service() {
     private var scoped = false
     private var settleUntil = 0L
     private var forwarding = false
+    private var tapFailure = ""
     private var capturing = false
     private val captureTimeout = Runnable { finishCapture() }
     private var watcher: ForegroundWatcher? = null
@@ -663,6 +664,7 @@ class OverlayService : Service() {
         val queued = GameInputAccessibilityService.tap(x, y) { completed ->
             main.post {
                 if (destroyed) return@post
+                if (!completed) tapFailure = "cancelled by Android"
                 when {
                     completed && index + 1 < taps ->
                         main.postDelayed({ sendForwardedTap(index + 1, taps, 0) }, 220)
@@ -671,7 +673,10 @@ class OverlayService : Service() {
                 }
             }
         }
-        if (!queued) retryOrFail()
+        if (!queued) {
+            tapFailure = "not accepted by Android"
+            retryOrFail()
+        }
     }
 
     private fun finishForward(success: Boolean) {
@@ -681,8 +686,8 @@ class OverlayService : Service() {
             setScoped(!scoped)
         } else {
             toast(
-                "Android dropped the tap. It cancels injected taps while another finger is moving " +
-                    "(like the joystick). Use Direct touch with Screen reading to avoid this."
+                "Tap failed ($tapFailure) at ${scopeControlLp?.let { it.x + it.width / 2 }}," +
+                    "${scopeControlLp?.let { it.y + it.height / 2 }}."
             )
         }
         applyControlWindow()

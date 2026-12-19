@@ -34,9 +34,12 @@ class GameInputAccessibilityService : AccessibilityService() {
     }
 
     private fun dispatch(x: Float, y: Float, onComplete: (Boolean) -> Unit): Boolean {
-        // A path with only a moveTo is a stationary tap. (The old 1px drag was read by some games
-        // as a swipe starting on the button.)
-        val path = Path().apply { moveTo(x, y) }
+        // Same shape as the first version that worked on your phone: a 1px stroke, 120 ms.
+        // (A zero-length 50 ms stroke was cancelled by Android in testing.)
+        val path = Path().apply {
+            moveTo(x, y)
+            lineTo(x + 1f, y)
+        }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, TAP_MS))
             .build()
@@ -60,7 +63,7 @@ class GameInputAccessibilityService : AccessibilityService() {
     }
 
     companion object {
-        private const val TAP_MS = 50L
+        private const val TAP_MS = 120L
 
         @Volatile
         private var instance: GameInputAccessibilityService? = null
