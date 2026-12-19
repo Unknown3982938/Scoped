@@ -26,6 +26,7 @@ internal data class OverlayConfig(
     /** Only show the overlay while the chosen game (or Scoped itself) is in front. */
     val autoHide: Boolean = false,
     val gameControlsEnabled: Boolean = false,
+    val screenReadingEnabled: Boolean = false,
     val controlButtonX: Float = 0.91f,
     val controlButtonY: Float = 0.75f,
     val gamePackage: String = "",
@@ -50,6 +51,7 @@ internal object ConfigStore {
             offsetY = p.getInt("offsetY", d.offsetY),
             autoHide = p.getBoolean("autoHide", d.autoHide),
             gameControlsEnabled = p.getBoolean("gameControlsEnabled", d.gameControlsEnabled),
+            screenReadingEnabled = p.getBoolean("screenReadingEnabled", d.screenReadingEnabled),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
             controlButtonY = p.getFloat("controlButtonY", d.controlButtonY),
             gamePackage = p.getString("gamePackage", d.gamePackage) ?: d.gamePackage,
@@ -69,6 +71,7 @@ internal object ConfigStore {
             .putInt("offsetY", c.offsetY)
             .putBoolean("autoHide", c.autoHide)
             .putBoolean("gameControlsEnabled", c.gameControlsEnabled)
+            .putBoolean("screenReadingEnabled", c.screenReadingEnabled)
             .putFloat("controlButtonX", c.controlButtonX)
             .putFloat("controlButtonY", c.controlButtonY)
             .putString("gamePackage", c.gamePackage)

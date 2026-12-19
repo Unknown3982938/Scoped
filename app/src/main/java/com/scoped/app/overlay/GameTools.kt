@@ -13,7 +13,7 @@ import android.provider.Settings
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityManager
 
-/** The three permissions Scoped can use, and the settings screens that grant them. */
+/** Permissions Scoped can use, and the settings screens that grant them. */
 internal object Perms {
     fun canOverlay(context: Context): Boolean = Settings.canDrawOverlays(context)
 

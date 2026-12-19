@@ -69,6 +69,7 @@ internal class ScopeControlButton(
     private var lastY = 0f
 
     override fun onDraw(canvas: Canvas) {
+        if (!editMode) return
         val cx = width / 2f
         val cy = height / 2f
         val radius = min(width, height) * 0.43f
@@ -83,7 +84,7 @@ internal class ScopeControlButton(
         mark.style = Paint.Style.FILL
         canvas.drawPath(triangle, mark)
         mark.style = Paint.Style.STROKE
-        if (editMode) canvas.drawCircle(cx, cy, radius * 1.12f, mark)
+        canvas.drawCircle(cx, cy, radius * 1.12f, mark)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

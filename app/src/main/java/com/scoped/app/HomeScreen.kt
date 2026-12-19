@@ -57,7 +57,9 @@ internal data class PermState(
     val overlay: Boolean,
     val notifications: Boolean,
     val usage: Boolean,
-    val gameInput: Boolean
+    val gameInput: Boolean,
+    val scopeReaderCalibrated: Boolean,
+    val screenReaderRunning: Boolean
 )
 
 internal class HomeCallbacks(
@@ -73,7 +75,8 @@ internal class HomeCallbacks(
     val onPickGame: (String) -> Unit,
     val onAutoHide: (Boolean) -> Unit,
     val onGameControls: (Boolean) -> Unit,
-    val onEnableGameInput: () -> Unit
+    val onEnableGameInput: () -> Unit,
+    val onScreenReading: (Boolean) -> Unit
 )
 
 @Composable
@@ -403,8 +406,22 @@ private fun SettingsCard(
         if (!perms.gameInput) {
             ScButton("Enable touch input", onClick = callbacks.onEnableGameInput, compact = true)
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                ScText("Screen reading (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
+                ScText(
+                    if (perms.scopeReaderCalibrated) "Calibrated for this button layout."
+                    else "Calibrate scoped and unscoped button states in the floating toolkit.",
+                    size = 12.sp,
+                    color = Ink.Muted,
+                    lineHeight = 16.sp
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            ScSwitch(perms.screenReaderRunning, callbacks.onScreenReading)
+        }
         ScText(
-            "The button forwards your taps to the game. For War Thunder, it sends two taps when unscoping. Scoped cannot detect scope changes made directly in the game, and Android or the game may block injected taps.",
+            "Beta uses Android screen capture to compare the calibrated scope-button area locally. It may add latency, use battery, or misread animated screens; protected content may be unavailable. No screenshots are saved or uploaded. Touch injection is experimental and may interrupt held movement controls.",
             size = 11.sp,
             color = Ink.Muted,
             lineHeight = 15.sp

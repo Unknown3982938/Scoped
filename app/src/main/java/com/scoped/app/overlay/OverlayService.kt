@@ -57,6 +57,8 @@ class OverlayService : Service() {
         const val ACTION_TOGGLE_SIGHT = PREFIX + "TOGGLE_SIGHT"
         const val ACTION_SHOW_TUNER = PREFIX + "SHOW_TUNER"
         const val ACTION_RELOAD = PREFIX + "RELOAD"
+        private const val ACTION_SCOPE_STATE = PREFIX + "SCOPE_STATE"
+        private const val ACTION_SCOPE_SAMPLE = PREFIX + "SCOPE_SAMPLE"
         private const val ACTION_START = PREFIX + "START"
         private const val CHANNEL_ID = "scoped_overlay"
         private const val NOTIFICATION_ID = 17
@@ -77,6 +79,16 @@ class OverlayService : Service() {
             if (OverlayStatus.running) {
                 context.startService(
                     Intent(context, OverlayService::class.java).setAction(ACTION_RELOAD)
+                )
+            }
+        }
+
+        fun reportScopeState(context: Context, scoped: Boolean) {
+            if (OverlayStatus.running) {
+                context.startService(
+                    Intent(context, OverlayService::class.java)
+                        .setAction(ACTION_SCOPE_STATE)
+                        .putExtra("scoped", scoped)
                 )
             }
         }
@@ -162,7 +174,8 @@ class OverlayService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!ready) return START_NOT_STICKY
-        when (intent?.action) {
+        val command = intent ?: return START_NOT_STICKY
+        when (command.action) {
             ACTION_STOP -> {
                 stopSelf()
                 return START_NOT_STICKY
@@ -177,6 +190,16 @@ class OverlayService : Service() {
                 loadLibrary()
                 scheduleWatcher()
                 applyVisibility()
+            }
+            ACTION_SCOPE_STATE -> {
+                if (ScreenReaderStatus.running) {
+                    OverlayStatus.scopeControlActive = command.getBooleanExtra("scoped", false)
+                    scopeControlView?.active = OverlayStatus.scopeControlActive
+                    applyVisibility()
+                }
+            }
+            ACTION_SCOPE_SAMPLE -> {
+                captureScopeSample(command.getBooleanExtra("scoped", false))
             }
         }
         return START_NOT_STICKY
@@ -388,6 +411,13 @@ class OverlayService : Service() {
                         scopeControlView?.editMode = editing
                         scopeControlView?.invalidate()
                         applyVisibility()
+                    },
+                    onCaptureScopeSample = { scoped ->
+                        startService(
+                            Intent(this, OverlayService::class.java)
+                                .setAction(ACTION_SCOPE_SAMPLE)
+                                .putExtra("scoped", scoped)
+                        )
                     }
                 )
             }
@@ -524,11 +554,13 @@ class OverlayService : Service() {
                         return@post
                     }
                     if (index + 1 < tapCount) {
-                        main.postDelayed({ sendTap(index + 1) }, 100)
+                        main.postDelayed({ sendTap(index + 1) }, 250)
                     } else {
                         scopeTapInFlight = false
-                        OverlayStatus.scopeControlActive = !wasScoped
-                        scopeControlView?.active = !wasScoped
+                        if (!ScreenReaderStatus.running) {
+                            OverlayStatus.scopeControlActive = !wasScoped
+                            scopeControlView?.active = !wasScoped
+                        }
                         applyVisibility()
                         setGameControlsTouchable(true)
                     }
@@ -542,6 +574,30 @@ class OverlayService : Service() {
         }
 
         main.postDelayed({ sendTap(0) }, 40)
+    }
+
+    private fun captureScopeSample(scoped: Boolean) {
+        if (!model.config.screenReadingEnabled || !ScreenReaderStatus.running) {
+            toast("Enable Screen reading (Beta) in the app first.")
+            return
+        }
+        val sightVisibility = sightView?.visibility
+        val controlVisibility = scopeControlView?.visibility
+        val panelVisibility = panelHost?.visibility
+        sightView?.visibility = View.INVISIBLE
+        scopeControlView?.visibility = View.INVISIBLE
+        panelHost?.visibility = View.INVISIBLE
+        main.postDelayed({
+            ScreenReaderService.recordSample(this, scoped)
+            main.postDelayed({
+                if (!destroyed) {
+                    sightView?.visibility = sightVisibility ?: View.INVISIBLE
+                    scopeControlView?.visibility = controlVisibility ?: View.INVISIBLE
+                    panelHost?.visibility = panelVisibility ?: View.INVISIBLE
+                    applyVisibility()
+                }
+            }, 500)
+        }, 120)
     }
 
     private fun removeWindow(view: View?) {

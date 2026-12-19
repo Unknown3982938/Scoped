@@ -1,6 +1,7 @@
 package com.scoped.app
 
 import android.content.Intent
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -28,6 +29,8 @@ import com.scoped.app.overlay.OverlayConfig
 import com.scoped.app.overlay.OverlayService
 import com.scoped.app.overlay.OverlayStatus
 import com.scoped.app.overlay.Perms
+import com.scoped.app.overlay.ScreenReaderService
+import com.scoped.app.overlay.ScreenReaderStatus
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -144,13 +147,33 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
     val notificationLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { permissionTick++ }
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            try {
+                ScreenReaderService.start(context, result.resultCode, data)
+                edit { it.copy(screenReadingEnabled = true) }
+            } catch (e: SecurityException) {
+                toast("Screen-reading permission was rejected: ${e.message}")
+            } catch (e: IllegalStateException) {
+                toast("Could not start screen reading: ${e.message}")
+            }
+        } else {
+            edit { it.copy(screenReadingEnabled = false) }
+        }
+        permissionTick++
+    }
 
-    val perms = remember(resumeTick, permissionTick) {
+    val perms = remember(resumeTick, permissionTick, ScreenReaderStatus.running) {
         PermState(
             overlay = Perms.canOverlay(context),
             notifications = Perms.notificationsGranted(context),
             usage = Perms.hasUsageAccess(context),
-            gameInput = Perms.gameInputEnabled(context)
+            gameInput = Perms.gameInputEnabled(context),
+            scopeReaderCalibrated = ScreenReaderService.isCalibrated(context),
+            screenReaderRunning = ScreenReaderStatus.running
         )
     }
     val gameLabel = remember(config.gamePackage, resumeTick) {
@@ -279,6 +302,16 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                 },
                 onEnableGameInput = {
                     context.startActivity(Perms.accessibilitySettings())
+                },
+                onScreenReading = { enabled ->
+                    if (enabled) {
+                        val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
+                            as MediaProjectionManager
+                        screenCaptureLauncher.launch(manager.createScreenCaptureIntent())
+                    } else {
+                        ScreenReaderService.stop(context)
+                        edit { it.copy(screenReadingEnabled = false) }
+                    }
                 }
             )
         )

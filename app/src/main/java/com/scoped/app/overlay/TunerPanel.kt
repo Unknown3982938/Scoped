@@ -82,7 +82,8 @@ internal fun TunerPanel(
     onStop: () -> Unit,
     onEdit: (String) -> Unit,
     onUsageAccess: () -> Unit,
-    onToggleControlsEdit: (Boolean) -> Unit
+    onToggleControlsEdit: (Boolean) -> Unit,
+    onCaptureScopeSample: (Boolean) -> Unit
 ) {
     var tab by remember { mutableStateOf(Tab.Sight) }
     val config = model.config
@@ -154,14 +155,18 @@ internal fun TunerPanel(
                 Tab.Sight -> SightTab(model, config, onChange, onEdit)
                 Tab.Align -> AlignTab(config, onChange)
                 Tab.Look -> LookTab(model, config, onChange, onUsageAccess)
-                Tab.Controls -> ControlsTab(model, onToggleControlsEdit)
+                Tab.Controls -> ControlsTab(model, onToggleControlsEdit, onCaptureScopeSample)
             }
         }
     }
 }
 
 @Composable
-private fun ControlsTab(model: OverlayModel, onToggleEdit: (Boolean) -> Unit) {
+private fun ControlsTab(
+    model: OverlayModel,
+    onToggleEdit: (Boolean) -> Unit,
+    onCaptureScopeSample: (Boolean) -> Unit
+) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         ScText("Scoped controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
         if (!model.config.gameControlsEnabled) {
@@ -189,6 +194,31 @@ private fun ControlsTab(model: OverlayModel, onToggleEdit: (Boolean) -> Unit) {
                 color = Ink.Muted,
                 lineHeight = 14.sp
             )
+            ScText("Screen reading (Beta)", size = 13.sp, weight = FontWeight.SemiBold)
+            if (ScreenReaderStatus.running) {
+                ScButton(
+                    "Capture unscoped sample",
+                    onClick = { onCaptureScopeSample(false) },
+                    compact = true
+                )
+                ScButton(
+                    "Capture scoped sample",
+                    onClick = { onCaptureScopeSample(true) },
+                    compact = true
+                )
+                ScText(
+                    "Set the game to each state before capturing. Samples stay on this device. Detection can be delayed or wrong during animation.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
+            } else {
+                ScText(
+                    "Enable Screen reading (Beta) in the app settings first.",
+                    size = 11.sp,
+                    color = Ink.Muted
+                )
+            }
         }
     }
 }
