@@ -26,6 +26,9 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -301,5 +304,5 @@ class ScreenReaderService : Service() {
 }
 
 internal object ScreenReaderStatus {
-    var running by androidx.compose.runtime.mutableStateOf(false)
+    var running by mutableStateOf(false)
 }

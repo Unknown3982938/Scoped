@@ -1,5 +1,6 @@
 package com.scoped.app
 
+import android.content.Context
 import android.content.Intent
 import android.media.projection.MediaProjectionManager
 import android.os.Build
