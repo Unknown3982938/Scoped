@@ -114,6 +114,7 @@ class OverlayService : Service() {
     private var animator: ValueAnimator? = null
 
     private var hasSight = false
+    private var sightFrameAspectRatio = 1f
     private var gameForeground = true
     private var watcher: ForegroundWatcher? = null
 
@@ -273,8 +274,12 @@ class OverlayService : Service() {
         notchH = dp(PanelSpec.NOTCH_H_DP)
     }
 
-    private fun sightSizePx(): Int =
-        (min(screenW, screenH) * model.config.size).roundToInt().coerceAtLeast(dp(24))
+    private fun sightSizePx(): Pair<Int, Int> {
+        val height = (min(screenW / sightFrameAspectRatio, screenH.toFloat()) *
+            model.config.size).roundToInt().coerceAtLeast(dp(24))
+        val width = (height * sightFrameAspectRatio).roundToInt().coerceAtLeast(dp(24))
+        return Pair(width, height)
+    }
 
     private fun offscreenX(side: Int): Int =
         if (side == Dock.LEFT) -panelW - dp(2) else screenW + dp(2)
@@ -339,8 +344,9 @@ class OverlayService : Service() {
         // 1. The sight: click-through. Android 12+ only lets touches pass through another app's
         //    overlay when its window opacity is at most 0.8, so the window is capped just below that.
         val sight = SightView(this)
+        val sightSize = sightSizePx()
         val slp = overlayParams(
-            sightSizePx(), sightSizePx(), WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            sightSize.first, sightSize.second, WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         )
         slp.gravity = Gravity.CENTER
         slp.x = c.offsetX
@@ -470,7 +476,14 @@ class OverlayService : Service() {
     private fun update(block: (OverlayConfig) -> OverlayConfig) {
         if (!ready) return
         val old = model.config
-        val new = block(old)
+        val requested = block(old)
+        val new = if (requested.activeSight != old.activeSight) {
+            val aspectRatio = model.sights.firstOrNull { it.name == requested.activeSight }
+                ?.frameAspectRatio ?: 1f
+            requested.copy(size = if (aspectRatio > 1f) 1f else requested.size)
+        } else {
+            requested
+        }
         if (new == old) return
         model.config = new
         ConfigStore.save(this, new)
@@ -487,8 +500,8 @@ class OverlayService : Service() {
         val view = sightView ?: return
         val lp = sightLp ?: return
         val size = sightSizePx()
-        lp.width = size
-        lp.height = size
+        lp.width = size.first
+        lp.height = size.second
         lp.x = model.config.offsetX
         lp.y = model.config.offsetY
         safeUpdate(view, lp)
@@ -531,7 +544,13 @@ class OverlayService : Service() {
             main.post {
                 if (!destroyed) {
                     hasSight = project != null
-                    sightView?.setSight(project?.image, project?.marks ?: emptyList())
+                    sightFrameAspectRatio = project?.frameAspectRatio ?: 1f
+                    sightView?.setSight(
+                        project?.image,
+                        project?.marks ?: emptyList(),
+                        sightFrameAspectRatio
+                    )
+                    applySightGeometry()
                     applyVisibility()
                 }
             }
@@ -546,7 +565,11 @@ class OverlayService : Service() {
                 emptyList()
             }
             val entries = projects.map {
-                SightEntry(it.name, renderSightBitmap(it.image, it.marks, 160).asImageBitmap())
+                SightEntry(
+                    it.name,
+                    renderSightBitmap(it.image, it.marks, 160, it.frameAspectRatio).asImageBitmap(),
+                    it.frameAspectRatio
+                )
             }
             main.post {
                 if (!destroyed) {

@@ -83,7 +83,11 @@ internal object OverlayStatus {
     var running by mutableStateOf(false)
 }
 
-internal data class SightEntry(val name: String, val thumb: ImageBitmap)
+internal data class SightEntry(
+    val name: String,
+    val thumb: ImageBitmap,
+    val frameAspectRatio: Float = 1f
+)
 
 /** State shared between the overlay service and the Compose tuner panel. */
 internal class OverlayModel(initial: OverlayConfig) {

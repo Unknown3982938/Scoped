@@ -25,11 +25,16 @@ internal enum class Tool(val label: String, val glyph: GlyphKind, val type: Stri
 internal val Backdrops = listOf("Checker", "Dark", "Light", "Terrain")
 internal val SymmetryModes = listOf("Off", "\u2194", "\u2195", "4-way")
 
-private data class Snapshot(val image: ImportedPng?, val marks: List<SightMark>)
+private data class Snapshot(
+    val image: ImportedPng?,
+    val marks: List<SightMark>,
+    val frameAspectRatio: Float
+)
 
 /** Everything the editor edits, with undo/redo. One object so the UI just reads and writes it. */
 internal class EditorState(project: SightProject) {
     val name: String = project.name
+    var frameAspectRatio by mutableFloatStateOf(project.frameAspectRatio)
 
     var image by mutableStateOf(project.image)
     var marks by mutableStateOf(project.marks)
@@ -58,7 +63,7 @@ internal class EditorState(project: SightProject) {
     private var lastKey: String? = null
     private var lastAt = 0L
 
-    fun toProject() = SightProject(name, image, marks)
+    fun toProject() = SightProject(name, image, marks, frameAspectRatio)
 
     /** Call before every change. Repeated calls with the same [key] close together share one undo step. */
     fun checkpoint(key: String? = null) {
@@ -68,7 +73,7 @@ internal class EditorState(project: SightProject) {
             dirty = true
             return
         }
-        undoStack.add(Snapshot(image, marks))
+        undoStack.add(Snapshot(image, marks, frameAspectRatio))
         if (undoStack.size > 80) undoStack.removeAt(0)
         redoStack.clear()
         lastKey = key
@@ -79,10 +84,11 @@ internal class EditorState(project: SightProject) {
 
     fun undo() {
         if (undoStack.isEmpty()) return
-        redoStack.add(Snapshot(image, marks))
+        redoStack.add(Snapshot(image, marks, frameAspectRatio))
         val s = undoStack.removeAt(undoStack.lastIndex)
         image = s.image
         marks = s.marks
+        frameAspectRatio = s.frameAspectRatio
         if (image == null) imageSelected = false
         lastKey = null
         dirty = true
@@ -91,10 +97,11 @@ internal class EditorState(project: SightProject) {
 
     fun redo() {
         if (redoStack.isEmpty()) return
-        undoStack.add(Snapshot(image, marks))
+        undoStack.add(Snapshot(image, marks, frameAspectRatio))
         val s = redoStack.removeAt(redoStack.lastIndex)
         image = s.image
         marks = s.marks
+        frameAspectRatio = s.frameAspectRatio
         lastKey = null
         dirty = true
         syncCounts()
@@ -108,7 +115,10 @@ internal class EditorState(project: SightProject) {
     fun fit() {
         val s = canvasSize
         if (s.width <= 0 || s.height <= 0) return
-        zoom = (min(s.width, s.height) / (SIGHT_FRAME * 1.12f)).coerceIn(0.2f, 6f)
+        val frameHeight = SIGHT_FRAME / frameAspectRatio
+        zoom = min(s.width / SIGHT_FRAME, s.height / frameHeight)
+            .div(1.12f)
+            .coerceIn(0.2f, 6f)
         pan = Offset.Zero
     }
 

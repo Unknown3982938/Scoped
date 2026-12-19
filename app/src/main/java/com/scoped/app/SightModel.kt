@@ -25,5 +25,6 @@ internal data class SightMark(
 internal data class SightProject(
     val name: String,
     val image: ImportedPng? = null,
-    val marks: List<SightMark> = emptyList()
+    val marks: List<SightMark> = emptyList(),
+    val frameAspectRatio: Float = 1f
 )

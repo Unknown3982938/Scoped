@@ -7,6 +7,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import androidx.compose.ui.graphics.asAndroidBitmap
 import java.io.ByteArrayOutputStream
+import kotlin.math.roundToInt
 
 private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
@@ -77,20 +78,30 @@ internal fun drawSightContent(canvas: Canvas, image: ImportedPng?, marks: List<S
 /** Text marks reuse the stroke width as a size hint (width 3 -> 18 units, as before). */
 internal fun textSizeFor(mark: SightMark): Float = maxOf(8f, mark.strokeWidth * 6f)
 
-/** Renders a sight into a square transparent bitmap of the given pixel size. */
-internal fun renderSightBitmap(image: ImportedPng?, marks: List<SightMark>, size: Int): Bitmap {
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+/** Renders a sight into a transparent bitmap with the selected frame aspect ratio. */
+internal fun renderSightBitmap(
+    image: ImportedPng?,
+    marks: List<SightMark>,
+    size: Int,
+    frameAspectRatio: Float = 1f
+): Bitmap {
+    val height = (size / frameAspectRatio).roundToInt().coerceAtLeast(1)
+    val bitmap = Bitmap.createBitmap(size, height, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
-    canvas.translate(size / 2f, size / 2f)
+    canvas.translate(size / 2f, height / 2f)
     val scale = size / SIGHT_FRAME
     canvas.scale(scale, scale)
     drawSightContent(canvas, image, marks)
     return bitmap
 }
 
-/** Transparent 1024 x 1024 PNG, centred, for use anywhere that accepts custom sight images. */
-internal fun renderSightPng(image: ImportedPng?, marks: List<SightMark>): ByteArray {
-    val bitmap = renderSightBitmap(image, marks, 1024)
+/** Transparent 1024-pixel-wide PNG, centred, for use anywhere that accepts custom sight images. */
+internal fun renderSightPng(
+    image: ImportedPng?,
+    marks: List<SightMark>,
+    frameAspectRatio: Float = 1f
+): ByteArray {
+    val bitmap = renderSightBitmap(image, marks, 1024, frameAspectRatio)
     return try {
         ByteArrayOutputStream().use { output ->
             check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) {

@@ -25,15 +25,17 @@ import kotlin.math.min
 internal class SightView(context: Context) : View(context) {
     private var image: ImportedPng? = null
     private var marks: List<SightMark> = emptyList()
+    private var frameAspectRatio = 1f
 
-    fun setSight(image: ImportedPng?, marks: List<SightMark>) {
+    fun setSight(image: ImportedPng?, marks: List<SightMark>, frameAspectRatio: Float = 1f) {
         this.image = image
         this.marks = marks
+        this.frameAspectRatio = frameAspectRatio
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
-        val scale = min(width, height) / SIGHT_FRAME
+        val scale = min(width / SIGHT_FRAME, height / (SIGHT_FRAME / frameAspectRatio))
         canvas.save()
         canvas.translate(width / 2f, height / 2f)
         canvas.scale(scale, scale)

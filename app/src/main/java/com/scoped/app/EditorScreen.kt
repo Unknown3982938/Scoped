@@ -140,9 +140,12 @@ internal fun EditorScreen(
         if (uri != null) {
             val exportImage = state.image
             val exportMarks = state.marks
+            val exportAspectRatio = state.frameAspectRatio
             scope.launch {
                 try {
-                    val bytes = withContext(Dispatchers.IO) { renderSightPng(exportImage, exportMarks) }
+                    val bytes = withContext(Dispatchers.IO) {
+                        renderSightPng(exportImage, exportMarks, exportAspectRatio)
+                    }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
                             ?: error("Could not open the selected export location.")
@@ -197,6 +200,19 @@ internal fun EditorScreen(
             onUse = {
                 onUse(state.toProject())
                 state.dirty = false
+            },
+            onToggleFrame = {
+                val metrics = context.resources.displayMetrics
+                val screenAspectRatio = metrics.widthPixels.toFloat() /
+                    metrics.heightPixels.coerceAtLeast(1)
+                state.checkpoint()
+                state.frameAspectRatio = if (state.frameAspectRatio == 1f) {
+                    screenAspectRatio.coerceIn(1f, 4f)
+                } else {
+                    1f
+                }
+                state.dirty = true
+                state.fit()
             },
             onToggleInspector = { inspectorOpen = !inspectorOpen }
         )
@@ -253,6 +269,7 @@ private fun EditorTopBar(
     onSave: () -> Unit,
     onExport: () -> Unit,
     onUse: () -> Unit,
+    onToggleFrame: () -> Unit,
     onToggleInspector: () -> Unit
 ) {
     Row(
@@ -279,6 +296,12 @@ private fun EditorTopBar(
         IconBtn(GlyphKind.Import, onClick = onImport)
         IconBtn(GlyphKind.Save, onClick = onSave)
         IconBtn(GlyphKind.Export, onClick = onExport)
+        Spacer(Modifier.width(6.dp))
+        ScButton(
+            if (state.frameAspectRatio == 1f) "Screen frame" else "Square frame",
+            onClick = onToggleFrame,
+            compact = true
+        )
         Spacer(Modifier.width(6.dp))
         ScButton("Use in game", onClick = onUse, primary = true, compact = true, glyph = GlyphKind.Reticle)
         Spacer(Modifier.width(6.dp))
@@ -505,10 +528,11 @@ private fun EditorCanvas(state: EditorState, modifier: Modifier) {
         val centre = Offset(size.width / 2f, size.height / 2f) + state.pan
         val z = state.zoom
         val half = SIGHT_FRAME / 2f * z
+        val frameHalfHeight = SIGHT_FRAME / state.frameAspectRatio / 2f * z
 
         // The sight frame: everything inside it is exported and shown in game.
-        val frameTopLeft = Offset(centre.x - half, centre.y - half)
-        val frameSize = Size(half * 2f, half * 2f)
+        val frameTopLeft = Offset(centre.x - half, centre.y - frameHalfHeight)
+        val frameSize = Size(half * 2f, frameHalfHeight * 2f)
         drawRect(Color.White.copy(alpha = 0.04f), frameTopLeft, frameSize)
         drawLine(
             Ink.Accent.copy(alpha = 0.3f),

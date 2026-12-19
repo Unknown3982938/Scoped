@@ -93,7 +93,10 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
     suspend fun reloadLibrary() {
         library = withContext(Dispatchers.IO) {
             ProjectStore.loadAll(directory).map {
-                LibraryItem(it, renderSightBitmap(it.image, it.marks, 320).asImageBitmap())
+                LibraryItem(
+                    it,
+                    renderSightBitmap(it.image, it.marks, 320, it.frameAspectRatio).asImageBitmap()
+                )
             }
         }
         loaded = true
@@ -176,7 +179,12 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                     try {
                         withContext(Dispatchers.IO) { ProjectStore.save(directory, project) }
                         reloadLibrary()
-                        OverlayService.reload(context)
+                        val current = ConfigStore.load(context)
+                        if (current.activeSight == project.name && project.frameAspectRatio > 1f) {
+                            edit { it.copy(size = 1f) }
+                        } else {
+                            OverlayService.reload(context)
+                        }
                     } catch (e: Exception) {
                         Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
                     }
@@ -187,7 +195,12 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                     try {
                         withContext(Dispatchers.IO) { ProjectStore.save(directory, project) }
                         reloadLibrary()
-                        edit { it.copy(activeSight = project.name) }
+                        edit {
+                            it.copy(
+                                activeSight = project.name,
+                                size = if (project.frameAspectRatio > 1f) 1f else it.size
+                            )
+                        }
                         toast("\u201C${project.name}\u201D is now your active sight")
                     } catch (e: Exception) {
                         Toast.makeText(context, "Save failed: ${e.message}", Toast.LENGTH_LONG).show()
@@ -217,7 +230,16 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                         }
                     }
                 },
-                onUse = { name -> edit { it.copy(activeSight = name) } },
+                onUse = { name ->
+                    val aspectRatio = library.firstOrNull { it.project.name == name }
+                        ?.project?.frameAspectRatio ?: 1f
+                    edit {
+                        it.copy(
+                            activeSight = name,
+                            size = if (aspectRatio > 1f) 1f else it.size
+                        )
+                    }
+                },
                 onStartStop = {
                     if (OverlayStatus.running) OverlayService.stop(context) else startOverlay()
                 },

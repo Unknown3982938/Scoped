@@ -14,7 +14,7 @@ import java.security.MessageDigest
 
 /** Saves and loads sight projects as small JSON files in the app's private storage. */
 internal object ProjectStore {
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     fun directory(filesDir: File): File = File(filesDir, "projects")
 
@@ -54,6 +54,7 @@ internal object ProjectStore {
         val json = JSONObject()
             .put("version", VERSION)
             .put("name", projectName)
+            .put("frameAspectRatio", project.frameAspectRatio)
             .put("image", image?.let {
                 val output = ByteArrayOutputStream()
                 check(it.bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, output)) {
@@ -100,7 +101,8 @@ internal object ProjectStore {
 
     private fun parse(file: File): SightProject {
         val json = JSONObject(file.readText())
-        require(json.optInt("version") == VERSION) { "This project version is not supported." }
+        val version = json.optInt("version")
+        require(version in 1..VERSION) { "This project version is not supported." }
         val imageJson = json.optJSONObject("image")
         val image = imageJson?.let {
             val bytes = Base64.decode(it.getString("data"), Base64.DEFAULT)
@@ -118,6 +120,8 @@ internal object ProjectStore {
         return SightProject(
             name = json.getString("name"),
             image = image,
+            frameAspectRatio = json.optDouble("frameAspectRatio", 1.0).toFloat()
+                .takeIf { it.isFinite() && it in 0.25f..4f } ?: 1f,
             marks = (0 until marks.length()).map { index ->
                 val mark = marks.getJSONObject(index)
                 val points = mark.getJSONArray("points")
