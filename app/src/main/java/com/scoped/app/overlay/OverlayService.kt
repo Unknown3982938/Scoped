@@ -561,15 +561,23 @@ class OverlayService : Service() {
         val y = lp.y + lp.height / 2f
         setGameControlsTouchable(false)
         main.postDelayed({
-            val accepted = GameInputAccessibilityService.tap(x, y)
-            if (accepted) {
-                OverlayStatus.scopeControlActive = !OverlayStatus.scopeControlActive
-                scopeControlView?.active = OverlayStatus.scopeControlActive
-                applyVisibility()
-            } else {
-                toast("Android did not accept the scope-button gesture.")
+            val accepted = GameInputAccessibilityService.tap(x, y) { completed ->
+                main.post {
+                    if (destroyed) return@post
+                    if (completed) {
+                        OverlayStatus.scopeControlActive = !OverlayStatus.scopeControlActive
+                        scopeControlView?.active = OverlayStatus.scopeControlActive
+                        applyVisibility()
+                    } else {
+                        toast("Android cancelled the scope-button gesture.")
+                    }
+                    setGameControlsTouchable(true)
+                }
             }
-            main.postDelayed({ setGameControlsTouchable(true) }, 140)
+            if (!accepted) {
+                toast("Android did not accept the scope-button gesture.")
+                setGameControlsTouchable(true)
+            }
         }, 40)
     }
 
@@ -581,9 +589,17 @@ class OverlayService : Service() {
         }
         setGameControlsTouchable(false)
         main.postDelayed({
-            val accepted = GameInputAccessibilityService.drag(x1, y1, x2, y2, 220)
-            if (!accepted) toast("Android did not accept the zoom-slider gesture.")
-            main.postDelayed({ setGameControlsTouchable(true) }, 300)
+            val accepted = GameInputAccessibilityService.drag(x1, y1, x2, y2, 220) { completed ->
+                main.post {
+                    if (destroyed) return@post
+                    if (!completed) toast("Android cancelled the zoom-slider gesture.")
+                    setGameControlsTouchable(true)
+                }
+            }
+            if (!accepted) {
+                toast("Android did not accept the zoom-slider gesture.")
+                setGameControlsTouchable(true)
+            }
         }, 40)
     }
 

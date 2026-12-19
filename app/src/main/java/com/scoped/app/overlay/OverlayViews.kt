@@ -139,7 +139,6 @@ internal class ScopeZoomControl(
     private var lastY = 0f
     private var downX = 0f
     private var downY = 0f
-    private var startProgress = 0f
 
     override fun onDraw(canvas: Canvas) {
         val x = width / 2f
@@ -161,7 +160,6 @@ internal class ScopeZoomControl(
                 downY = event.rawY
                 lastX = downX
                 lastY = downY
-                startProgress = progress
                 return true
             }
             MotionEvent.ACTION_MOVE -> if (editMode) {
@@ -180,13 +178,7 @@ internal class ScopeZoomControl(
                     Unit
                 } else {
                     progress = ((bottom - event.y) / (bottom - top)).coerceIn(0f, 1f)
-                    val screenTop = event.rawY - event.y
-                    val trackTop = screenTop + top
-                    val trackBottom = screenTop + bottom
-                    val centerX = event.rawX - event.x + width / 2f
-                    val startY = trackBottom - (trackBottom - trackTop) * startProgress
-                    val endY = trackBottom - (trackBottom - trackTop) * progress
-                    onSet(centerX, startY, centerX, endY, progress)
+                    onSet(downX, downY, event.rawX, event.rawY, progress)
                 }
                 return true
             }
