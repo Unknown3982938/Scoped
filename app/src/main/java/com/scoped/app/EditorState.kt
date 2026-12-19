@@ -146,7 +146,7 @@ internal class EditorState(project: SightProject) {
         marks = emptyList()
     }
 
-    fun setImage(png: ImportedPng?) {
+    fun replaceImage(png: ImportedPng?) {
         checkpoint()
         image = png
         imageSelected = png != null

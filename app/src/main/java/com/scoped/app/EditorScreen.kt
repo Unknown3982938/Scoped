@@ -166,7 +166,7 @@ internal fun EditorScreen(
                             BitmapFactory.decodeStream(stream)?.asImageBitmap()
                         } ?: error("Could not read the selected image.")
                     }
-                    state.setImage(EditorState.importedFor(decoded))
+                    state.replaceImage(EditorState.importedFor(decoded))
                     state.tool = Tool.Select
                     inspectorOpen = true
                     inspectorTab = InspectorTab.Image
@@ -673,7 +673,7 @@ private fun ImagePane(state: EditorState, onImport: () -> Unit) {
         ScButton("Replace image", onClick = onImport, modifier = Modifier.fillMaxWidth(), compact = true)
         ScButton(
             "Remove image",
-            onClick = { state.setImage(null) },
+            onClick = { state.replaceImage(null) },
             modifier = Modifier.fillMaxWidth(),
             compact = true,
             danger = true,
