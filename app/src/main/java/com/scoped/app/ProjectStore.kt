@@ -66,6 +66,7 @@ internal object ProjectStore {
                     .put("y", it.y.toDouble())
                     .put("width", it.width.toDouble())
                     .put("height", it.height.toDouble())
+                    .apply { it.tint?.let { t -> put("tint", t) } }
             })
             .put("marks", JSONArray().apply {
                 project.marks.forEach { mark ->
@@ -113,7 +114,8 @@ internal object ProjectStore {
                 x = it.getDouble("x").toFloat(),
                 y = it.getDouble("y").toFloat(),
                 width = it.getDouble("width").toFloat(),
-                height = it.getDouble("height").toFloat()
+                height = it.getDouble("height").toFloat(),
+                tint = if (it.has("tint")) it.getInt("tint") else null
             )
         }
         val marks = json.optJSONArray("marks") ?: JSONArray()

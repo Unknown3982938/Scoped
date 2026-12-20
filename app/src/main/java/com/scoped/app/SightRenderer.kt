@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 
 private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private val tintedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
 /**
  * Draws a sight in world units. The caller must already have translated the canvas origin to
@@ -24,7 +25,15 @@ internal fun drawSightContent(canvas: Canvas, image: ImportedPng?, marks: List<S
             image.bitmap.asAndroidBitmap(),
             null,
             RectF(image.x, image.y, image.x + image.width, image.y + image.height),
-            imagePaint
+            if (image.tint != null) {
+                tintedPaint.colorFilter = android.graphics.PorterDuffColorFilter(
+                    image.tint,
+                    android.graphics.PorterDuff.Mode.SRC_IN
+                )
+                tintedPaint
+            } else {
+                imagePaint
+            }
         )
     }
 

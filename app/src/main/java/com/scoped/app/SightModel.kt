@@ -11,7 +11,9 @@ internal data class ImportedPng(
     val x: Float,
     val y: Float,
     val width: Float,
-    val height: Float
+    val height: Float,
+    /** When set, every visible pixel of the image is painted this colour (alpha is kept). */
+    val tint: Int? = null
 )
 
 internal data class SightMark(

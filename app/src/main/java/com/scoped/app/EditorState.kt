@@ -184,6 +184,12 @@ internal class EditorState(project: SightProject) {
         image = img.copy(x = cx - w / 2f, y = cy - h / 2f, width = w, height = h)
     }
 
+    fun setImageTint(tint: Int?) {
+        val img = image ?: return
+        checkpoint()
+        image = img.copy(tint = tint)
+    }
+
     fun centerImage() {
         val img = image ?: return
         checkpoint()

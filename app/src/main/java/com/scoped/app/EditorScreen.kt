@@ -164,10 +164,23 @@ internal fun EditorScreen(
         if (uri != null) {
             scope.launch {
                 try {
+                    var fromBlk = false
                     val decoded = withContext(Dispatchers.IO) {
-                        context.contentResolver.openInputStream(uri)?.use { stream ->
-                            BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                        } ?: error("Could not read the selected image.")
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: error("Could not read the selected file.")
+                        val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp != null) {
+                            bmp.asImageBitmap()
+                        } else {
+                            if (BlkSightImporter.looksBinary(bytes)) {
+                                error("This is not an image or a text .blk (compiled binary .blk is not supported).")
+                            }
+                            fromBlk = true
+                            BlkSightImporter.render(String(bytes, Charsets.UTF_8)).asImageBitmap()
+                        }
+                    }
+                    if (fromBlk) {
+                        Toast.makeText(context, "Imported .blk artwork (static shapes only)", Toast.LENGTH_SHORT).show()
                     }
                     state.replaceImage(EditorState.importedFor(decoded))
                     state.tool = Tool.Select
@@ -190,7 +203,7 @@ internal fun EditorScreen(
             state = state,
             inspectorOpen = inspectorOpen,
             onBack = { leave() },
-            onImport = { pngPicker.launch(arrayOf("image/png", "image/*")) },
+            onImport = { pngPicker.launch(arrayOf("*/*")) },
             onSave = {
                 onSave(state.toProject())
                 state.dirty = false
@@ -236,7 +249,7 @@ internal fun EditorScreen(
                     state = state,
                     tab = inspectorTab,
                     onTab = { inspectorTab = it },
-                    onImport = { pngPicker.launch(arrayOf("image/png", "image/*")) }
+                    onImport = { pngPicker.launch(arrayOf("*/*")) }
                 )
             }
         }
@@ -692,6 +705,26 @@ private fun ImagePane(state: EditorState, onImport: () -> Unit) {
             range = 0.1f..4f,
             onChange = { state.setImageScale(it) }
         )
+        SectionTitle("Image colour")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("Original", selected = image.tint == null, onClick = { state.setImageTint(null) })
+        }
+        Palette.chunked(5).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                row.forEach { argb ->
+                    val selected = image.tint == argb
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .border(2.dp, if (selected) Ink.Accent else Ink.Outline, CircleShape)
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .clickable { state.setImageTint(argb) }
+                    )
+                }
+            }
+        }
         ScButton("Centre", onClick = { state.centerImage() }, modifier = Modifier.fillMaxWidth(), compact = true)
         ScButton("Reset size", onClick = { state.resetImage() }, modifier = Modifier.fillMaxWidth(), compact = true)
         ScButton("Replace image", onClick = onImport, modifier = Modifier.fillMaxWidth(), compact = true)
