@@ -337,10 +337,28 @@ internal fun ScopedApp(resumeTick: Int, pendingEdit: MutableState<String?>) {
                 onEnableGameInput = {
                     context.startActivity(Perms.accessibilitySettings())
                 },
+                onCaptureMethod = { viaAccessibility ->
+                    if (config.captureViaAccessibility != viaAccessibility) {
+                        ScreenReaderService.stop(context)
+                        edit { it.copy(captureViaAccessibility = viaAccessibility, screenReadingEnabled = false) }
+                        toast("Switched. Turn Screen reading on again.")
+                    }
+                },
                 onExportCalibration = { exportLauncher.launch("scoped-calibration.json") },
                 onImportCalibration = { importLauncher.launch(arrayOf("application/json", "*/*")) },
                 onScreenReading = { enabled ->
-                    if (enabled) {
+                    if (enabled && config.captureViaAccessibility) {
+                        if (Build.VERSION.SDK_INT < 30) {
+                            toast("This needs Android 11 or newer. Use Fast capture instead.")
+                        } else if (!perms.gameInput) {
+                            toast("Turn on the Scoped accessibility service first.")
+                            context.startActivity(Perms.accessibilitySettings())
+                        } else {
+                            ScreenReaderService.startAccessibility(context)
+                            edit { it.copy(screenReadingEnabled = true) }
+                            permissionTick++
+                        }
+                    } else if (enabled) {
                         val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                             as MediaProjectionManager
                         screenCaptureLauncher.launch(manager.createScreenCaptureIntent())

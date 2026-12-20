@@ -77,6 +77,7 @@ internal class HomeCallbacks(
     val onGameControls: (Boolean) -> Unit,
     val onEnableGameInput: () -> Unit,
     val onScreenReading: (Boolean) -> Unit,
+    val onCaptureMethod: (Boolean) -> Unit,
     val onExportCalibration: () -> Unit,
     val onImportCalibration: () -> Unit
 )
@@ -406,6 +407,28 @@ private fun SettingsCard(
             Spacer(Modifier.width(10.dp))
             ScSwitch(perms.screenReaderRunning, callbacks.onScreenReading)
         }
+        ScText("How Screen reading sees the game", size = 12.sp, color = Ink.Muted)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Chip(
+                "Fast capture",
+                selected = !config.captureViaAccessibility,
+                onClick = { callbacks.onCaptureMethod(false) }
+            )
+            Chip(
+                "Works with screen recorders",
+                selected = config.captureViaAccessibility,
+                onClick = { callbacks.onCaptureMethod(true) }
+            )
+        }
+        ScText(
+            if (config.captureViaAccessibility)
+                "Uses the Scoped accessibility service for screenshots (about 3 per second, Android 11+). No screen-share prompt, and it does not clash with screen recorders."
+            else
+                "Uses Android screen sharing (about 12 per second). Some phones allow only one screen share at a time, so it can clash with screen recorders.",
+            size = 11.sp,
+            color = Ink.Muted,
+            lineHeight = 14.sp
+        )
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 ScText("Scoped scope controls (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
