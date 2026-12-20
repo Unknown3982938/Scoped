@@ -34,6 +34,10 @@ internal object CalibrationBackup {
             JSONObject()
                 .put("controlButtonX", c.controlButtonX.toDouble())
                 .put("controlButtonY", c.controlButtonY.toDouble())
+                .put("zoneX", c.zoneX.toDouble())
+                .put("zoneY", c.zoneY.toDouble())
+                .put("zoneW", c.zoneW.toDouble())
+                .put("zoneH", c.zoneH.toDouble())
                 .put("readerTolerance", c.readerTolerance.toDouble())
                 .put("readerIntervalMs", c.readerIntervalMs)
                 .put("zoomStrength", c.zoomStrength.toDouble())
@@ -65,6 +69,10 @@ internal object CalibrationBackup {
                     c.copy(
                         controlButtonX = s.optDouble("controlButtonX", c.controlButtonX.toDouble()).toFloat(),
                         controlButtonY = s.optDouble("controlButtonY", c.controlButtonY.toDouble()).toFloat(),
+                        zoneX = s.optDouble("zoneX", c.zoneX.toDouble()).toFloat().coerceIn(0f, 1f),
+                        zoneY = s.optDouble("zoneY", c.zoneY.toDouble()).toFloat().coerceIn(0f, 1f),
+                        zoneW = s.optDouble("zoneW", c.zoneW.toDouble()).toFloat().coerceIn(0.02f, 0.8f),
+                        zoneH = s.optDouble("zoneH", c.zoneH.toDouble()).toFloat().coerceIn(0.02f, 0.8f),
                         readerTolerance = s.optDouble("readerTolerance", c.readerTolerance.toDouble())
                             .toFloat().coerceIn(0f, 1f),
                         readerIntervalMs = s.optInt("readerIntervalMs", c.readerIntervalMs).coerceIn(20, 250),

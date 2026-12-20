@@ -189,6 +189,67 @@ internal class ScopeControlButton(
 }
 
 /**
+ * The box Screen reading watches, shown while it is being placed. Drag the box to move it, drag
+ * the square in its bottom-right corner to resize it.
+ */
+internal class ZoneView(
+    context: Context,
+    private val onMove: (Float, Float) -> Unit,
+    private val onResize: (Float, Float) -> Unit
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFB020.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    private val fill = Paint().apply { color = 0x26FFB020 }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFB020.toInt() }
+    private val handleSize = 30f * density
+    private var pointerId = -1
+    private var resizing = false
+    private var lastX = 0f
+    private var lastY = 0f
+
+    override fun onDraw(canvas: Canvas) {
+        val inset = line.strokeWidth / 2f
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), fill)
+        canvas.drawRect(inset, inset, width - inset, height - inset, line)
+        canvas.drawRect(width - handleSize, height - handleSize, width.toFloat(), height.toFloat(), handlePaint)
+    }
+
+    private fun rawX(event: MotionEvent, index: Int) = event.rawX - event.getX(0) + event.getX(index)
+    private fun rawY(event: MotionEvent, index: Int) = event.rawY - event.getY(0) + event.getY(index)
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                pointerId = event.getPointerId(0)
+                resizing = event.x > width - handleSize * 1.4f && event.y > height - handleSize * 1.4f
+                lastX = event.rawX
+                lastY = event.rawY
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val index = event.findPointerIndex(pointerId)
+                if (index < 0) return true
+                val x = rawX(event, index)
+                val y = rawY(event, index)
+                val dx = x - lastX
+                val dy = y - lastY
+                if (dx != 0f || dy != 0f) {
+                    if (resizing) onResize(dx, dy) else onMove(dx, dy)
+                }
+                lastX = x
+                lastY = y
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pointerId = -1
+        }
+        return true
+    }
+}
+
+/**
  * Hosts the Compose tuner. Touches that start on the drag handle (the header, minus its buttons)
  * are claimed here so the whole window can be dragged; everything else goes to Compose.
  */

@@ -41,8 +41,15 @@ internal data class OverlayConfig(
     val readerIntervalMs: Int = 80,
     /** Dynamic zoom (Beta): the sight grows and shrinks with the game's zoom slider. */
     val zoomEnabled: Boolean = false,
-    /** Use the zoom slider being on screen as the "am I scoped?" signal instead of the button. */
-    val scopeCueSlider: Boolean = false,
+    /**
+     * The box Screen reading watches to tell scoped from not scoped, as fractions of the screen
+     * (centre and size). Place it over anything that looks different when scoped: the scope
+     * button, the zoom slider, and so on.
+     */
+    val zoneX: Float = 0.91f,
+    val zoneY: Float = 0.75f,
+    val zoneW: Float = 0.06f,
+    val zoneH: Float = 0.13f,
     /** Read the screen through the accessibility service (no screen-capture session). */
     val captureViaAccessibility: Boolean = false,
     /** Sight scale at slider 100% (and its inverse at 0%). 1 = no effect. */
@@ -77,7 +84,10 @@ internal object ConfigStore {
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
             readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(20, 250),
             zoomEnabled = p.getBoolean("zoomEnabled", d.zoomEnabled),
-            scopeCueSlider = p.getBoolean("scopeCueSlider", d.scopeCueSlider),
+            zoneX = p.getFloat("zoneX", d.zoneX).coerceIn(0f, 1f),
+            zoneY = p.getFloat("zoneY", d.zoneY).coerceIn(0f, 1f),
+            zoneW = p.getFloat("zoneW", d.zoneW).coerceIn(0.02f, 0.8f),
+            zoneH = p.getFloat("zoneH", d.zoneH).coerceIn(0.02f, 0.8f),
             captureViaAccessibility = p.getBoolean("captureViaAccessibility", d.captureViaAccessibility),
             zoomStrength = p.getFloat("zoomStrength", d.zoomStrength).coerceIn(1f, 3f),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
@@ -105,7 +115,10 @@ internal object ConfigStore {
             .putFloat("readerTolerance", c.readerTolerance)
             .putInt("readerIntervalMs", c.readerIntervalMs)
             .putBoolean("zoomEnabled", c.zoomEnabled)
-            .putBoolean("scopeCueSlider", c.scopeCueSlider)
+            .putFloat("zoneX", c.zoneX)
+            .putFloat("zoneY", c.zoneY)
+            .putFloat("zoneW", c.zoneW)
+            .putFloat("zoneH", c.zoneH)
             .putBoolean("captureViaAccessibility", c.captureViaAccessibility)
             .putFloat("zoomStrength", c.zoomStrength)
             .putFloat("controlButtonX", c.controlButtonX)
@@ -144,6 +157,7 @@ internal class OverlayModel(initial: OverlayConfig) {
     var sights by mutableStateOf(emptyList<SightEntry>())
     var hasUsageAccess by mutableStateOf(false)
     var controlsEditing by mutableStateOf(false)
+    var zoneEditing by mutableStateOf(false)
     /** True while the Align tab is open: the sight is shown so it can be lined up. */
     var alignPreview by mutableStateOf(false)
     /** True when the panel sits in the right half of the screen (so "hide" points right). */

@@ -136,6 +136,8 @@ class OverlayService : Service() {
     private var notchLp: WindowManager.LayoutParams? = null
     private var scopeControlView: ScopeControlButton? = null
     private var scopeControlLp: WindowManager.LayoutParams? = null
+    private var zoneView: ZoneView? = null
+    private var zoneLp: WindowManager.LayoutParams? = null
 
     /** Resting x/y of the expanded panel, in pixels. */
     private var panelXf = 0f
@@ -249,10 +251,12 @@ class OverlayService : Service() {
         removeWindow(panelHost)
         removeWindow(notchView)
         removeWindow(scopeControlView)
+        removeWindow(zoneView)
         sightView = null
         panelHost = null
         notchView = null
         scopeControlView = null
+        zoneView = null
         if (ownerStarted) owner.stop()
         io.shutdownNow()
         OverlayStatus.scopeControlActive = false
@@ -440,6 +444,10 @@ class OverlayService : Service() {
                         model.controlsEditing = editing
                         applyVisibility()
                     },
+                    onToggleZoneEdit = { editing ->
+                        model.zoneEditing = editing
+                        applyVisibility()
+                    },
                     onCaptureScopeSample = { target -> captureScopeSample(target) },
                     onResetCalibration = {
                         ScreenReaderService.resetCalibration(this)
@@ -506,15 +514,14 @@ class OverlayService : Service() {
     // ---------------------------------------------------------------------------------------
 
     private fun controlWindowWanted(): Boolean {
-        val c = model.config
-        return c.gameControlsEnabled || c.screenReadingEnabled
+        return model.config.gameControlsEnabled
     }
 
     /** Screen reading is running and calibrated for the button's current position. */
     private fun readerUsable(): Boolean {
         val c = model.config
         return c.screenReadingEnabled && ScreenReaderStatus.running &&
-            ScreenReaderService.isCalibrated(this, c.controlButtonX, c.controlButtonY, c.scopeCueSlider)
+            ScreenReaderService.isCalibrated(this, c.zoneX, c.zoneY, c.zoneW, c.zoneH)
     }
 
     /** Direct touch only makes sense (and is only used) while Screen reading can supply the state. */
@@ -525,12 +532,13 @@ class OverlayService : Service() {
 
     private fun publishRegion() {
         val c = model.config
-        ScreenReaderStatus.regionX = c.controlButtonX
-        ScreenReaderStatus.regionY = c.controlButtonY
+        ScreenReaderStatus.zoneX = c.zoneX
+        ScreenReaderStatus.zoneY = c.zoneY
+        ScreenReaderStatus.zoneW = c.zoneW
+        ScreenReaderStatus.zoneH = c.zoneH
         ScreenReaderStatus.tolerance = c.readerTolerance
         ScreenReaderStatus.intervalMs = c.readerIntervalMs.toLong()
         ScreenReaderStatus.zoomEnabled = c.zoomEnabled
-        ScreenReaderStatus.cueSlider = c.scopeCueSlider
     }
 
     @Suppress("DEPRECATION")
@@ -729,8 +737,8 @@ class OverlayService : Service() {
             toast("Turn on Screen reading (Beta) in the Scoped app first.")
             return
         }
-        if (model.controlsEditing) {
-            toast("Turn off \"Move button\" first.")
+        if (model.controlsEditing || model.zoneEditing) {
+            toast("Turn off the editing switches first.")
             return
         }
         if (capturing) return
@@ -797,15 +805,88 @@ class OverlayService : Service() {
         val lp = panelLp ?: return false
         if (dock != Dock.EXPANDED || panelHost?.visibility != View.VISIBLE) return false
         val c = model.config
-        val r = dp(34)
-        val bx = (screenW * c.controlButtonX).roundToInt()
-        val by = (screenH * c.controlButtonY).roundToInt()
-        return bx + r > lp.x && bx - r < lp.x + panelW && by + r > lp.y && by - r < lp.y + panelH
+        val left = screenW * (c.zoneX - c.zoneW / 2f)
+        val right = screenW * (c.zoneX + c.zoneW / 2f)
+        val top = screenH * (c.zoneY - c.zoneH / 2f)
+        val bottom = screenH * (c.zoneY + c.zoneH / 2f)
+        return right > lp.x && left < lp.x + panelW && bottom > lp.y && top < lp.y + panelH
+    }
+
+    // --- Reading zone box ---
+
+    @Suppress("DEPRECATION")
+    private fun applyZoneWindow() {
+        if (!::wm.isInitialized || destroyed) return
+        if (!model.config.screenReadingEnabled) model.zoneEditing = false
+        val wanted = model.zoneEditing && gameForeground && !capturing
+        if (!wanted) {
+            if (zoneView != null) {
+                removeWindow(zoneView)
+                zoneView = null
+                zoneLp = null
+            }
+            return
+        }
+        if (zoneView != null) return
+        val view = ZoneView(
+            this,
+            onMove = { dx, dy -> moveZone(dx, dy) },
+            onResize = { dx, dy -> resizeZone(dx, dy) }
+        )
+        val c = model.config
+        val width = (screenW * c.zoneW).roundToInt().coerceAtLeast(dp(24))
+        val height = (screenH * c.zoneH).roundToInt().coerceAtLeast(dp(24))
+        val lp = overlayParams(
+            width,
+            height,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SPLIT_TOUCH
+        )
+        if (Build.VERSION.SDK_INT >= 31) lp.alpha = 0.79f
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.title = "Scoped reading zone"
+        lp.x = (screenW * c.zoneX - width / 2f).roundToInt().coerceIn(0, (screenW - width).coerceAtLeast(0))
+        lp.y = (screenH * c.zoneY - height / 2f).roundToInt().coerceIn(0, (screenH - height).coerceAtLeast(0))
+        wm.addView(view, lp)
+        zoneView = view
+        zoneLp = lp
+    }
+
+    private fun moveZone(dx: Float, dy: Float) {
+        val view = zoneView ?: return
+        val lp = zoneLp ?: return
+        lp.x = (lp.x + dx.roundToInt()).coerceIn(0, (screenW - lp.width).coerceAtLeast(0))
+        lp.y = (lp.y + dy.roundToInt()).coerceIn(0, (screenH - lp.height).coerceAtLeast(0))
+        safeUpdate(view, lp)
+        saveZone(lp)
+    }
+
+    private fun resizeZone(dx: Float, dy: Float) {
+        val view = zoneView ?: return
+        val lp = zoneLp ?: return
+        lp.width = (lp.width + dx.roundToInt()).coerceIn(dp(24), (screenW - lp.x).coerceAtLeast(dp(24)))
+        lp.height = (lp.height + dy.roundToInt()).coerceIn(dp(24), (screenH - lp.y).coerceAtLeast(dp(24)))
+        safeUpdate(view, lp)
+        saveZone(lp)
+    }
+
+    private fun saveZone(lp: WindowManager.LayoutParams) {
+        if (screenW <= 0 || screenH <= 0) return
+        val next = model.config.copy(
+            zoneX = (lp.x + lp.width / 2f) / screenW,
+            zoneY = (lp.y + lp.height / 2f) / screenH,
+            zoneW = lp.width.toFloat() / screenW,
+            zoneH = lp.height.toFloat() / screenH
+        )
+        model.config = next
+        ConfigStore.save(this, next)
+        publishRegion()
     }
 
     /** Screen reading holds still while its sampled area is being edited or is hidden behind the tuner. */
     private fun updateReaderPause() {
-        ScreenReaderStatus.paused = model.controlsEditing || panelCoversRegion()
+        ScreenReaderStatus.paused =
+            model.controlsEditing || model.zoneEditing || panelCoversRegion()
     }
 
     private fun removeWindow(view: View?) {
@@ -850,6 +931,7 @@ class OverlayService : Service() {
             notchView, notchLp, show && !capturing && dock != Dock.EXPANDED && !animating
         )
         applyControlWindow()
+        applyZoneWindow()
         updateReaderPause()
     }
 
@@ -914,7 +996,8 @@ class OverlayService : Service() {
             applyGameControls()
         }
         if (new.zoomEnabled != old.zoomEnabled ||
-            new.scopeCueSlider != old.scopeCueSlider ||
+            new.zoneX != old.zoneX || new.zoneY != old.zoneY ||
+            new.zoneW != old.zoneW || new.zoneH != old.zoneH ||
             new.readerTolerance != old.readerTolerance ||
             new.readerIntervalMs != old.readerIntervalMs
         ) {

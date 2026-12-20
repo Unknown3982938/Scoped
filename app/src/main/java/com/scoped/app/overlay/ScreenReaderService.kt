@@ -51,9 +51,11 @@ internal object ScreenReaderStatus {
     /** Set by the overlay while the sampled area is edited or covered; detection holds still. */
     @Volatile var paused = false
 
-    /** Centre of the sampled area as a fraction of the screen (the scope button's position). */
-    @Volatile var regionX = 0.91f
-    @Volatile var regionY = 0.75f
+    /** The watched box as fractions of the screen: centre and size. */
+    @Volatile var zoneX = 0.91f
+    @Volatile var zoneY = 0.75f
+    @Volatile var zoneW = 0.06f
+    @Volatile var zoneH = 0.13f
 
     /** 0..1, see [OverlayConfig.readerTolerance]. */
     @Volatile var tolerance = 0.35f
@@ -63,9 +65,6 @@ internal object ScreenReaderStatus {
 
     // Dynamic zoom (kept separate from the scope detection above).
     @Volatile var zoomEnabled = false
-
-    /** True: the zoom slider being visible decides "scoped" (instead of the button's look). */
-    @Volatile var cueSlider = false
     var zoomReady by mutableStateOf(false)
     /** Last slider position seen, 0..1 (1 = top), or -1 when not seen. */
     var zoomValue by mutableStateOf(-1f)
@@ -115,7 +114,6 @@ class ScreenReaderService : Service() {
 
         /** The capture is taken at half size: plenty for averaged colours, far cheaper. */
         private const val SCALE = 0.5f
-        private const val BUTTON_RADIUS_DP = 27f
 
         private const val VARIANCE_FLOOR = 150f
         private const val MIN_SAMPLES = 8
@@ -184,26 +182,18 @@ class ScreenReaderService : Service() {
         /** Calibrated means both states have enough samples, taken at the button's current spot. */
         fun isCalibrated(context: Context): Boolean {
             val c = ConfigStore.load(context)
-            return isCalibrated(context, c.controlButtonX, c.controlButtonY, c.scopeCueSlider)
+            return isCalibrated(context, c.zoneX, c.zoneY, c.zoneW, c.zoneH)
         }
 
-        fun isCalibrated(
-            context: Context,
-            buttonX: Float,
-            buttonY: Float,
-            sliderCue: Boolean = false
-        ): Boolean {
-            if (sliderCue) {
-                // The slider cue needs only the zoom slider calibration.
-                return context.getSharedPreferences("scoped_zoom", Context.MODE_PRIVATE)
-                    .getInt("r", 0) > 0
-            }
+        fun isCalibrated(context: Context, zx: Float, zy: Float, zw: Float, zh: Float): Boolean {
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (prefs.getInt("on_n", 0) < MIN_SAMPLES || prefs.getInt("off_n", 0) < MIN_SAMPLES) {
                 return false
             }
-            val moved = abs(prefs.getFloat("calX", -1f) - buttonX) > 0.012f ||
-                abs(prefs.getFloat("calY", -1f) - buttonY) > 0.012f
+            val moved = abs(prefs.getFloat("calX", -1f) - zx) > 0.012f ||
+                abs(prefs.getFloat("calY", -1f) - zy) > 0.012f ||
+                abs(prefs.getFloat("calW", -1f) - zw) > 0.012f ||
+                abs(prefs.getFloat("calH", -1f) - zh) > 0.012f
             return !moved
         }
     }
@@ -272,6 +262,8 @@ class ScreenReaderService : Service() {
     private var loadedVersion = -1
     private var calX = -1f
     private var calY = -1f
+    private var calW = -1f
+    private var calH = -1f
     @Volatile private var capture: Capture? = null
     @Volatile private var zoomJob: ZoomJob? = null
     private var zoomTracker: ZoomTracker? = null
@@ -380,12 +372,13 @@ class ScreenReaderService : Service() {
 
     private fun initPipeline() {
         val config = ConfigStore.load(this)
-        ScreenReaderStatus.regionX = config.controlButtonX
-        ScreenReaderStatus.regionY = config.controlButtonY
+        ScreenReaderStatus.zoneX = config.zoneX
+        ScreenReaderStatus.zoneY = config.zoneY
+        ScreenReaderStatus.zoneW = config.zoneW
+        ScreenReaderStatus.zoneH = config.zoneH
         ScreenReaderStatus.tolerance = config.readerTolerance
         ScreenReaderStatus.intervalMs = config.readerIntervalMs.toLong()
         ScreenReaderStatus.zoomEnabled = config.zoomEnabled
-        ScreenReaderStatus.cueSlider = config.scopeCueSlider
         zoomTracker = ZoomTracker(this).also { it.load() }
         zoomLoadedVersion = ScreenReaderStatus.zoomVersion
         ScreenReaderStatus.zoomReady = zoomTracker?.ready == true
@@ -534,10 +527,6 @@ class ScreenReaderService : Service() {
             recordCapture(job)
             return
         }
-        if (ScreenReaderStatus.cueSlider) {
-            detectBySlider(f, now)
-            return
-        }
         if (!extract(f)) return
         detect(now)
         if (ScreenReaderStatus.zoomEnabled && stable == ScopeReading.SCOPED) trackZoom(f, now)
@@ -576,23 +565,6 @@ class ScreenReaderService : Service() {
         }
     }
 
-    /** "Scoped" = the zoom slider is on screen. It only exists in the scope view, so it is a clean cue. */
-    private fun detectBySlider(f: ZoomFrame, now: Long) {
-        val tracker = ensureZoomLoaded()
-        if (tracker == null || !tracker.ready) {
-            publishDebug(now, "Zoom slider not calibrated yet")
-            return
-        }
-        val result = tracker.track(f) ?: return
-        val present = result.value >= 0f
-        publishDebug(now, "slider %s (match %.0f)".format(if (present) "seen" else "not seen", result.score))
-        if (present && ScreenReaderStatus.zoomEnabled) publishZoom(result, now)
-        feed(
-            if (present) ScopeReading.SCOPED else ScopeReading.UNSCOPED,
-            strong = present && result.score < ZoomTracker.ACCEPT_SCORE / 2f
-        )
-    }
-
     /** Debounces a per-frame sample into the steady reading the sight follows. */
     private fun feed(sample: ScopeReading, strong: Boolean) {
         if (sample == candidate) candidateFrames++ else {
@@ -621,16 +593,16 @@ class ScreenReaderService : Service() {
         val h = f.h
         if (w < 16 || h < 16) return false
 
-        val radius = BUTTON_RADIUS_DP * resources.displayMetrics.density * SCALE
-        val cx = w * ScreenReaderStatus.regionX
-        val cy = h * ScreenReaderStatus.regionY
-        val cell = radius * 2f / GRID
-        val spread = (cell / 3f).coerceAtLeast(1f)
+        val zoneLeft = w * (ScreenReaderStatus.zoneX - ScreenReaderStatus.zoneW / 2f)
+        val zoneTop = h * (ScreenReaderStatus.zoneY - ScreenReaderStatus.zoneH / 2f)
+        val cellW = w * ScreenReaderStatus.zoneW / GRID
+        val cellH = h * ScreenReaderStatus.zoneH / GRID
+        val spread = (minOf(cellW, cellH) / 3f).coerceAtLeast(1f)
         var k = 0
         for (gy in 0 until GRID) {
             for (gx in 0 until GRID) {
-                val px = cx - radius + (gx + 0.5f) * cell
-                val py = cy - radius + (gy + 0.5f) * cell
+                val px = zoneLeft + (gx + 0.5f) * cellW
+                val py = zoneTop + (gy + 0.5f) * cellH
                 averageAt(buffer, rowStride, pixelStride, w, h, px, py, spread, k)
                 k += 3
             }
@@ -683,6 +655,8 @@ class ScreenReaderService : Service() {
         off = Stats.parse(prefs.getString("v2_off", null)) ?: Stats()
         calX = prefs.getFloat("calX", -1f)
         calY = prefs.getFloat("calY", -1f)
+        calW = prefs.getFloat("calW", -1f)
+        calH = prefs.getFloat("calH", -1f)
         loadedVersion = ScreenReaderStatus.calibrationVersion
         stable = ScopeReading.UNKNOWN
         candidate = ScopeReading.UNKNOWN
@@ -700,8 +674,10 @@ class ScreenReaderService : Service() {
     }
 
     private fun spotMoved(): Boolean =
-        calX >= 0f && (abs(calX - ScreenReaderStatus.regionX) > 0.012f ||
-            abs(calY - ScreenReaderStatus.regionY) > 0.012f)
+        calX >= 0f && (abs(calX - ScreenReaderStatus.zoneX) > 0.012f ||
+            abs(calY - ScreenReaderStatus.zoneY) > 0.012f ||
+            abs(calW - ScreenReaderStatus.zoneW) > 0.012f ||
+            abs(calH - ScreenReaderStatus.zoneH) > 0.012f)
 
     private fun recordCapture(job: Capture) {
         if (!job.checked) {
@@ -718,8 +694,10 @@ class ScreenReaderService : Service() {
         if (job.remaining > 0) return
         capture = null
 
-        calX = ScreenReaderStatus.regionX
-        calY = ScreenReaderStatus.regionY
+        calX = ScreenReaderStatus.zoneX
+        calY = ScreenReaderStatus.zoneY
+        calW = ScreenReaderStatus.zoneW
+        calH = ScreenReaderStatus.zoneH
         getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("v2_on", on.serialize())
             .putString("v2_off", off.serialize())
@@ -727,6 +705,8 @@ class ScreenReaderService : Service() {
             .putInt("off_n", off.n)
             .putFloat("calX", calX)
             .putFloat("calY", calY)
+            .putFloat("calW", calW)
+            .putFloat("calH", calH)
             .apply()
         postCounts()
 
@@ -779,7 +759,7 @@ class ScreenReaderService : Service() {
             return
         }
         if (spotMoved()) {
-            publishDebug(now, "Button moved: capture both states again")
+            publishDebug(now, "Zone changed: capture both states again")
             return
         }
         val dOn = distance(on)

@@ -86,6 +86,7 @@ internal fun TunerPanel(
     onEdit: (String) -> Unit,
     onUsageAccess: () -> Unit,
     onToggleControlsEdit: (Boolean) -> Unit,
+    onToggleZoneEdit: (Boolean) -> Unit,
     onCaptureScopeSample: (Boolean) -> Unit,
     onResetCalibration: () -> Unit,
     onFlipScope: () -> Unit,
@@ -171,6 +172,7 @@ internal fun TunerPanel(
                     model,
                     onChange,
                     onToggleControlsEdit,
+                    onToggleZoneEdit,
                     onCaptureScopeSample,
                     onResetCalibration,
                     onFlipScope,
@@ -187,6 +189,7 @@ private fun ControlsTab(
     model: OverlayModel,
     onChange: ((OverlayConfig) -> OverlayConfig) -> Unit,
     onToggleEdit: (Boolean) -> Unit,
+    onToggleZoneEdit: (Boolean) -> Unit,
     onCaptureScopeSample: (Boolean) -> Unit,
     onResetCalibration: () -> Unit,
     onFlipScope: () -> Unit,
@@ -200,11 +203,10 @@ private fun ControlsTab(
     val offN = ScreenReaderStatus.offSamples
     val zoomReady = ScreenReaderStatus.zoomReady
     val calibrated = remember(
-        onN, offN, config.controlButtonX, config.controlButtonY, running,
-        config.scopeCueSlider, zoomReady
+        onN, offN, config.zoneX, config.zoneY, config.zoneW, config.zoneH, running
     ) {
         running && ScreenReaderService.isCalibrated(
-            context, config.controlButtonX, config.controlButtonY, config.scopeCueSlider
+            context, config.zoneX, config.zoneY, config.zoneW, config.zoneH
         )
     }
     val direct = config.directTouch && config.screenReadingEnabled && calibrated
@@ -224,12 +226,12 @@ private fun ControlsTab(
             return@Column
         }
 
-        // Where the button / sampled spot sits.
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // Where the forwarding button sits.
+        if (config.gameControlsEnabled) Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 ScText("Move button", size = 13.sp, weight = FontWeight.SemiBold)
                 ScText(
-                    "Drag the ring over the game's scope button. Screen reading watches this exact spot.",
+                    "Drag the ring over the game's scope button.",
                     size = 11.sp,
                     color = Ink.Muted,
                     lineHeight = 14.sp
@@ -240,6 +242,18 @@ private fun ControlsTab(
 
         if (config.screenReadingEnabled) {
             ScText("Screen reading (Recommended)", size = 14.sp, weight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    ScText("Reading zone", size = 13.sp, weight = FontWeight.SemiBold)
+                    ScText(
+                        "Drag the box over something that looks different when you are scoped (the scope button, the zoom slider...). Drag its corner square to resize. Capture both states again after changing it.",
+                        size = 11.sp,
+                        color = Ink.Muted,
+                        lineHeight = 14.sp
+                    )
+                }
+                ScSwitch(model.zoneEditing, onToggleZoneEdit)
+            }
             if (!running) {
                 ScText(
                     "Screen reading is not running. Switch it on again in the Scoped app.",
@@ -263,7 +277,7 @@ private fun ControlsTab(
                     ScText(ScreenReaderStatus.debug, size = 10.sp, color = Ink.Muted)
                 }
                 ScText(
-                    "1. Put the ring on the game's scope button.\n2. Stand NOT scoped, tap the first button, look around until it finishes.\n3. Scope in, tap the second button, look around.\nRepeat in another spot for better results. Move the ring and you must capture again.",
+                    "1. Place the reading zone over something that changes when you scope.\n2. Stand NOT scoped, tap the first button, look around until it finishes.\n3. Scope in, tap the second button, look around.\nRepeat in another spot for better results. Change the zone and you must capture again.",
                     size = 11.sp,
                     color = Ink.Muted,
                     lineHeight = 14.sp
@@ -306,26 +320,6 @@ private fun ControlsTab(
                 )
                 ScButton("Reset calibration", onClick = onResetCalibration, compact = true)
 
-                ScText("Scope detection", size = 14.sp, weight = FontWeight.SemiBold)
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Chip(
-                        "Scope button",
-                        selected = !config.scopeCueSlider,
-                        onClick = { onChange { it.copy(scopeCueSlider = false) } }
-                    )
-                    Chip(
-                        "Zoom slider",
-                        selected = config.scopeCueSlider,
-                        onClick = { onChange { it.copy(scopeCueSlider = true) } }
-                    )
-                }
-                ScText(
-                    "Zoom slider: you are scoped when the game's zoom slider is on screen. It only needs the slider calibration below.",
-                    size = 11.sp,
-                    color = Ink.Muted,
-                    lineHeight = 14.sp
-                )
-
                 // Dynamic zoom is its own switch and its own calibration.
                 ScText("Dynamic zoom (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -340,7 +334,7 @@ private fun ControlsTab(
                     }
                     ScSwitch(config.zoomEnabled) { value -> onChange { it.copy(zoomEnabled = value) } }
                 }
-                if (config.zoomEnabled || config.scopeCueSlider) {
+                if (config.zoomEnabled) {
                     ScText(
                         if (!zoomReady) "Slider not calibrated yet"
                         else if (ScreenReaderStatus.zoomValue >= 0f)
