@@ -82,7 +82,7 @@ internal object ConfigStore {
             directTouch = p.getBoolean("directTouch", d.directTouch),
             unscopeTaps = p.getInt("unscopeTaps", d.unscopeTaps).coerceIn(1, 2),
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
-            readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(20, 250),
+            readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(0, 250),
             zoomEnabled = p.getBoolean("zoomEnabled", d.zoomEnabled),
             zoneX = p.getFloat("zoneX", d.zoneX).coerceIn(0f, 1f),
             zoneY = p.getFloat("zoneY", d.zoneY).coerceIn(0f, 1f),

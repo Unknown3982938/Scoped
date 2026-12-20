@@ -75,7 +75,7 @@ internal object CalibrationBackup {
                         zoneH = s.optDouble("zoneH", c.zoneH.toDouble()).toFloat().coerceIn(0.02f, 0.8f),
                         readerTolerance = s.optDouble("readerTolerance", c.readerTolerance.toDouble())
                             .toFloat().coerceIn(0f, 1f),
-                        readerIntervalMs = s.optInt("readerIntervalMs", c.readerIntervalMs).coerceIn(20, 250),
+                        readerIntervalMs = s.optInt("readerIntervalMs", c.readerIntervalMs).coerceIn(0, 250),
                         zoomStrength = s.optDouble("zoomStrength", c.zoomStrength.toDouble())
                             .toFloat().coerceIn(1f, 3f),
                         unscopeTaps = s.optInt("unscopeTaps", c.unscopeTaps).coerceIn(1, 2),

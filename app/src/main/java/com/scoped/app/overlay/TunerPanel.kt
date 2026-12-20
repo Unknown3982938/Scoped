@@ -299,13 +299,55 @@ private fun ControlsTab(
                     range = 0f..1f,
                     onChange = { v -> onChange { it.copy(readerTolerance = v) } }
                 )
+                var lowUnlocked by remember { mutableStateOf(config.readerIntervalMs < SAFE_INTERVAL_MS) }
+                var pendingLow by remember { mutableStateOf<Int?>(null) }
                 LabeledSlider(
                     label = "Check every",
-                    valueText = "${config.readerIntervalMs} ms",
+                    valueText = when {
+                        config.readerIntervalMs == 0 -> "0 ms (real-time)"
+                        else -> "${config.readerIntervalMs} ms"
+                    },
                     value = config.readerIntervalMs.toFloat(),
-                    range = 20f..250f,
-                    onChange = { v -> onChange { it.copy(readerIntervalMs = v.roundToInt()) } }
+                    range = 0f..250f,
+                    onChange = { v ->
+                        val r = v.roundToInt()
+                        if (r < SAFE_INTERVAL_MS && !lowUnlocked) {
+                            pendingLow = r
+                            onChange { it.copy(readerIntervalMs = SAFE_INTERVAL_MS) }
+                        } else {
+                            if (r >= SAFE_INTERVAL_MS) pendingLow = null
+                            onChange { it.copy(readerIntervalMs = r) }
+                        }
+                    }
                 )
+                if (pendingLow != null) {
+                    ScText(
+                        "Below $SAFE_INTERVAL_MS ms the reader runs on every frame. " +
+                            "It can heat the phone, drain the battery and cause lag in the game.",
+                        size = 12.sp,
+                        color = Ink.Danger,
+                        lineHeight = 15.sp
+                    )
+                    ScButton(
+                        "Go lower anyway",
+                        onClick = {
+                            val target = pendingLow ?: 0
+                            lowUnlocked = true
+                            pendingLow = null
+                            onChange { it.copy(readerIntervalMs = target) }
+                        },
+                        danger = true,
+                        compact = true
+                    )
+                    ScButton(
+                        "Keep $SAFE_INTERVAL_MS ms",
+                        onClick = {
+                            pendingLow = null
+                            onChange { it.copy(readerIntervalMs = SAFE_INTERVAL_MS) }
+                        },
+                        compact = true
+                    )
+                }
                 ScText(
                     "Lower reacts faster but uses more battery. Higher is steadier.",
                     size = 11.sp,
@@ -638,3 +680,6 @@ private fun LookTab(
         }
     }
 }
+
+
+private const val SAFE_INTERVAL_MS = 5
