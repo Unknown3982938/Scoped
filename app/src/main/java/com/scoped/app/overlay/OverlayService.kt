@@ -514,7 +514,7 @@ class OverlayService : Service() {
     private fun readerUsable(): Boolean {
         val c = model.config
         return c.screenReadingEnabled && ScreenReaderStatus.running &&
-            ScreenReaderService.isCalibrated(this, c.controlButtonX, c.controlButtonY)
+            ScreenReaderService.isCalibrated(this, c.controlButtonX, c.controlButtonY, c.scopeCueSlider)
     }
 
     /** Direct touch only makes sense (and is only used) while Screen reading can supply the state. */
@@ -530,6 +530,7 @@ class OverlayService : Service() {
         ScreenReaderStatus.tolerance = c.readerTolerance
         ScreenReaderStatus.intervalMs = c.readerIntervalMs.toLong()
         ScreenReaderStatus.zoomEnabled = c.zoomEnabled
+        ScreenReaderStatus.cueSlider = c.scopeCueSlider
     }
 
     @Suppress("DEPRECATION")
@@ -740,7 +741,7 @@ class OverlayService : Service() {
             (if (target) "Capturing SCOPED" else "Capturing NOT scoped") +
                 ". Keep the game in that state and look around for 2 seconds."
         )
-        main.postDelayed(captureTimeout, 7000)
+        main.postDelayed(captureTimeout, 12000)
         main.postDelayed({
             if (capturing && !destroyed) ScreenReaderService.recordSample(this, target)
         }, 150)
@@ -779,7 +780,7 @@ class OverlayService : Service() {
         capturing = true
         applyVisibility()
         toast("Capturing zoom slider (" + (if (top) "TOP" else "BOTTOM") + "). Keep the camera still.")
-        main.postDelayed(captureTimeout, 7000)
+        main.postDelayed(captureTimeout, 12000)
         main.postDelayed({
             if (capturing && !destroyed) ScreenReaderService.recordZoom(this, top)
         }, 150)
@@ -913,6 +914,7 @@ class OverlayService : Service() {
             applyGameControls()
         }
         if (new.zoomEnabled != old.zoomEnabled ||
+            new.scopeCueSlider != old.scopeCueSlider ||
             new.readerTolerance != old.readerTolerance ||
             new.readerIntervalMs != old.readerIntervalMs
         ) {

@@ -198,9 +198,13 @@ private fun ControlsTab(
     val running = ScreenReaderStatus.running
     val onN = ScreenReaderStatus.onSamples
     val offN = ScreenReaderStatus.offSamples
-    val calibrated = remember(onN, offN, config.controlButtonX, config.controlButtonY, running) {
+    val zoomReady = ScreenReaderStatus.zoomReady
+    val calibrated = remember(
+        onN, offN, config.controlButtonX, config.controlButtonY, running,
+        config.scopeCueSlider, zoomReady
+    ) {
         running && ScreenReaderService.isCalibrated(
-            context, config.controlButtonX, config.controlButtonY
+            context, config.controlButtonX, config.controlButtonY, config.scopeCueSlider
         )
     }
     val direct = config.directTouch && config.screenReadingEnabled && calibrated
@@ -302,6 +306,26 @@ private fun ControlsTab(
                 )
                 ScButton("Reset calibration", onClick = onResetCalibration, compact = true)
 
+                ScText("Scope detection", size = 14.sp, weight = FontWeight.SemiBold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Chip(
+                        "Scope button",
+                        selected = !config.scopeCueSlider,
+                        onClick = { onChange { it.copy(scopeCueSlider = false) } }
+                    )
+                    Chip(
+                        "Zoom slider",
+                        selected = config.scopeCueSlider,
+                        onClick = { onChange { it.copy(scopeCueSlider = true) } }
+                    )
+                }
+                ScText(
+                    "Zoom slider: you are scoped when the game's zoom slider is on screen. It only needs the slider calibration below.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
+
                 // Dynamic zoom is its own switch and its own calibration.
                 ScText("Dynamic zoom (Beta)", size = 14.sp, weight = FontWeight.SemiBold)
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -316,8 +340,7 @@ private fun ControlsTab(
                     }
                     ScSwitch(config.zoomEnabled) { value -> onChange { it.copy(zoomEnabled = value) } }
                 }
-                if (config.zoomEnabled) {
-                    val zoomReady = ScreenReaderStatus.zoomReady
+                if (config.zoomEnabled || config.scopeCueSlider) {
                     ScText(
                         if (!zoomReady) "Slider not calibrated yet"
                         else if (ScreenReaderStatus.zoomValue >= 0f)
@@ -338,14 +361,14 @@ private fun ControlsTab(
                     )
                     ScButton("Capture slider at TOP", onClick = { onCaptureZoom(true) }, compact = true)
                     ScButton("Capture slider at BOTTOM", onClick = { onCaptureZoom(false) }, compact = true)
-                    LabeledSlider(
+                    if (config.zoomEnabled) LabeledSlider(
                         label = "Zoom strength",
                         valueText = "x%.1f".format(config.zoomStrength),
                         value = config.zoomStrength,
                         range = 1f..3f,
                         onChange = { v -> onChange { it.copy(zoomStrength = v) } }
                     )
-                    ScText(
+                    if (config.zoomEnabled) ScText(
                         "How much bigger the sight gets at slider 100% (and smaller at 0%). 50% is normal size.",
                         size = 11.sp,
                         color = Ink.Muted,

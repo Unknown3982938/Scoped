@@ -7,6 +7,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -62,6 +63,9 @@ internal object ScreenReaderStatus {
 
     // Dynamic zoom (kept separate from the scope detection above).
     @Volatile var zoomEnabled = false
+
+    /** True: the zoom slider being visible decides "scoped" (instead of the button's look). */
+    @Volatile var cueSlider = false
     var zoomReady by mutableStateOf(false)
     /** Last slider position seen, 0..1 (1 = top), or -1 when not seen. */
     var zoomValue by mutableStateOf(-1f)
@@ -89,6 +93,7 @@ class ScreenReaderService : Service() {
         private const val ACTION_STOP = "com.scoped.app.screenreader.STOP"
         private const val ACTION_SAMPLE = "com.scoped.app.screenreader.SAMPLE"
         private const val ACTION_ZOOM = "com.scoped.app.screenreader.ZOOM"
+        private const val ACTION_START_A11Y = "com.scoped.app.screenreader.START_A11Y"
         private const val EXTRA_TOP = "top"
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_RESULT_DATA = "resultData"
@@ -116,6 +121,9 @@ class ScreenReaderService : Service() {
         private const val MIN_SAMPLES = 8
         private const val MAX_SAMPLES = 240
         private const val BURST_FRAMES = 14
+        private const val A11Y_BURST_FRAMES = 8
+        /** Android allows an accessibility screenshot about every 333 ms. */
+        private const val A11Y_MIN_INTERVAL_MS = 340L
         private const val CAPTURE_MS = 100L
         private const val CAPTURE_SETTLE_MS = 350L
         private const val MIN_CONFIDENCE = 0.58f
@@ -126,6 +134,13 @@ class ScreenReaderService : Service() {
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, resultData)
             ContextCompat.startForegroundService(context, intent)
+        }
+
+        /** Starts reading through accessibility screenshots: no capture session, no consent prompt. */
+        fun startAccessibility(context: Context) {
+            context.startService(
+                Intent(context, ScreenReaderService::class.java).setAction(ACTION_START_A11Y)
+            )
         }
 
         fun stop(context: Context) {
@@ -169,10 +184,20 @@ class ScreenReaderService : Service() {
         /** Calibrated means both states have enough samples, taken at the button's current spot. */
         fun isCalibrated(context: Context): Boolean {
             val c = ConfigStore.load(context)
-            return isCalibrated(context, c.controlButtonX, c.controlButtonY)
+            return isCalibrated(context, c.controlButtonX, c.controlButtonY, c.scopeCueSlider)
         }
 
-        fun isCalibrated(context: Context, buttonX: Float, buttonY: Float): Boolean {
+        fun isCalibrated(
+            context: Context,
+            buttonX: Float,
+            buttonY: Float,
+            sliderCue: Boolean = false
+        ): Boolean {
+            if (sliderCue) {
+                // The slider cue needs only the zoom slider calibration.
+                return context.getSharedPreferences("scoped_zoom", Context.MODE_PRIVATE)
+                    .getInt("r", 0) > 0
+            }
             val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             if (prefs.getInt("on_n", 0) < MIN_SAMPLES || prefs.getInt("off_n", 0) < MIN_SAMPLES) {
                 return false
@@ -251,6 +276,9 @@ class ScreenReaderService : Service() {
     @Volatile private var zoomJob: ZoomJob? = null
     private var zoomTracker: ZoomTracker? = null
     private var zoomLoadedVersion = -1
+    private var a11yLoop = false
+    private var a11yBuffer: java.nio.ByteBuffer? = null
+    private var a11yFailures = 0
     private var lastAnalysisAt = 0L
     private var lastDebugAt = 0L
     private var lastZoomDebugAt = 0L
@@ -268,20 +296,21 @@ class ScreenReaderService : Service() {
             ACTION_STOP -> {
                 stopSelf()
             }
+            ACTION_START_A11Y -> if (!a11yLoop && projection == null) startAccessibilityCapture()
             ACTION_SAMPLE -> {
-                if (projection == null) {
+                if (projection == null && !a11yLoop) {
                     toast("Screen reading is not running.")
                 } else {
                     val scoped = command.getBooleanExtra(EXTRA_SCOPED, false)
                     capture = Capture(
                         scoped,
                         SystemClock.elapsedRealtime() + CAPTURE_SETTLE_MS,
-                        BURST_FRAMES
+                        if (a11yLoop) A11Y_BURST_FRAMES else BURST_FRAMES
                     )
                 }
             }
             ACTION_ZOOM -> {
-                if (projection == null) {
+                if (projection == null && !a11yLoop) {
                     toast("Screen reading is not running.")
                 } else {
                     zoomJob = ZoomJob(
@@ -345,17 +374,98 @@ class ScreenReaderService : Service() {
             null,
             workerHandler
         ) ?: throw IllegalStateException("Android did not create a screen-capture display.")
+        initPipeline()
+        ScreenReaderStatus.running = true
+    }
+
+    private fun initPipeline() {
         val config = ConfigStore.load(this)
         ScreenReaderStatus.regionX = config.controlButtonX
         ScreenReaderStatus.regionY = config.controlButtonY
         ScreenReaderStatus.tolerance = config.readerTolerance
         ScreenReaderStatus.intervalMs = config.readerIntervalMs.toLong()
         ScreenReaderStatus.zoomEnabled = config.zoomEnabled
+        ScreenReaderStatus.cueSlider = config.scopeCueSlider
         zoomTracker = ZoomTracker(this).also { it.load() }
         zoomLoadedVersion = ScreenReaderStatus.zoomVersion
         ScreenReaderStatus.zoomReady = zoomTracker?.ready == true
         reloadModel()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Accessibility screenshots (works alongside screen recorders; about 3 frames a second)
+    // ---------------------------------------------------------------------------------------
+
+    private fun startAccessibilityCapture() {
+        if (Build.VERSION.SDK_INT < 30) {
+            toast("Reading through accessibility needs Android 11 or newer.")
+            stopSelf()
+            return
+        }
+        if (!GameInputAccessibilityService.connected()) {
+            toast("Turn on the Scoped accessibility service first.")
+            stopSelf()
+            return
+        }
+        worker = HandlerThread("ScopedScreenReader").also { it.start() }
+        workerHandler = Handler(worker!!.looper)
+        initPipeline()
+        a11yLoop = true
+        a11yFailures = 0
         ScreenReaderStatus.running = true
+        workerHandler?.post { pollScreenshot() }
+    }
+
+    private fun pollScreenshot() {
+        if (!a11yLoop) return
+        val handler = workerHandler ?: return
+        val started = SystemClock.elapsedRealtime()
+        val queued = GameInputAccessibilityService.screenshot({ task -> handler.post(task) }) { bitmap ->
+            try {
+                if (bitmap != null && a11yLoop) {
+                    a11yFailures = 0
+                    processFrame(frameOfBitmap(bitmap))
+                } else if (bitmap == null) {
+                    a11yFailures++
+                }
+            } finally {
+                bitmap?.recycle()
+            }
+            scheduleNextPoll(started)
+        }
+        if (!queued) {
+            a11yFailures++
+            scheduleNextPoll(started)
+        }
+    }
+
+    private fun scheduleNextPoll(started: Long) {
+        if (!a11yLoop) return
+        if (a11yFailures == 12) {
+            toast("Screenshots keep failing. Check that the Scoped accessibility service is on.")
+        }
+        val interval = maxOf(A11Y_MIN_INTERVAL_MS, ScreenReaderStatus.intervalMs)
+        val elapsed = SystemClock.elapsedRealtime() - started
+        val floor = if (a11yFailures > 0) 500L else 0L
+        workerHandler?.postDelayed({ pollScreenshot() }, maxOf(interval - elapsed, floor))
+    }
+
+    /** Shrinks a screenshot to the same half-size RGBA layout the screen-capture path produces. */
+    private fun frameOfBitmap(bitmap: Bitmap): ZoomFrame {
+        val w = (bitmap.width * SCALE).roundToInt().coerceAtLeast(16)
+        val h = (bitmap.height * SCALE).roundToInt().coerceAtLeast(16)
+        val scaled = Bitmap.createScaledBitmap(bitmap, w, h, false)
+        val need = w * h * 4
+        var buffer = a11yBuffer
+        if (buffer == null || buffer.capacity() != need) {
+            buffer = java.nio.ByteBuffer.allocateDirect(need)
+            a11yBuffer = buffer
+        }
+        buffer.clear()
+        scaled.copyPixelsToBuffer(buffer)
+        buffer.rewind()
+        if (scaled !== bitmap) scaled.recycle()
+        return ZoomFrame(buffer, w * 4, 4, w, h)
     }
 
     private fun enterForeground() {
@@ -386,32 +496,7 @@ class ScreenReaderService : Service() {
             null
         } ?: return
         try {
-            val now = SystemClock.elapsedRealtime()
-            val zj = zoomJob
-            if (zj != null) {
-                if (now < zj.startAt) return
-                zoomJob = null
-                val message = zoomTracker?.capture(zj.top, frameOf(image)) ?: "Zoom is not ready."
-                val ready = zoomTracker?.ready == true
-                main.post { ScreenReaderStatus.zoomReady = ready }
-                toast(message)
-                OverlayService.captureFinished()
-                return
-            }
-            val job = capture
-            val interval = if (job != null) CAPTURE_MS else ScreenReaderStatus.intervalMs
-            if (now - lastAnalysisAt < interval) return
-            if (job == null && ScreenReaderStatus.paused) return
-            if (job != null && now < job.startAt) return
-            lastAnalysisAt = now
-            if (loadedVersion != ScreenReaderStatus.calibrationVersion) reloadModel()
-            if (!extract(image)) return
-            if (job != null) {
-                recordCapture(job)
-            } else {
-                detect(now)
-                if (ScreenReaderStatus.zoomEnabled && stable == ScopeReading.SCOPED) trackZoom(image, now)
-            }
+            processFrame(frameOf(image))
         } finally {
             image.close()
         }
@@ -422,16 +507,61 @@ class ScreenReaderService : Service() {
         return ZoomFrame(plane.buffer, plane.rowStride, plane.pixelStride, image.width, image.height)
     }
 
-    private fun trackZoom(image: Image, now: Long) {
-        val tracker = zoomTracker ?: return
+    /** Everything that happens to a frame, whichever way it was captured. */
+    private fun processFrame(f: ZoomFrame) {
+        val now = SystemClock.elapsedRealtime()
+        val zj = zoomJob
+        if (zj != null) {
+            if (now < zj.startAt) return
+            zoomJob = null
+            val tracker = ensureZoomLoaded()
+            val message = tracker?.capture(zj.top, f) ?: "Zoom is not ready."
+            val ready = tracker?.ready == true
+            main.post { ScreenReaderStatus.zoomReady = ready }
+            toast(message)
+            OverlayService.captureFinished()
+            return
+        }
+        val job = capture
+        val interval = if (job != null) CAPTURE_MS else ScreenReaderStatus.intervalMs
+        if (now - lastAnalysisAt < interval) return
+        if (job == null && ScreenReaderStatus.paused) return
+        if (job != null && now < job.startAt) return
+        lastAnalysisAt = now
+        if (loadedVersion != ScreenReaderStatus.calibrationVersion) reloadModel()
+        if (job != null) {
+            if (!extract(f)) return
+            recordCapture(job)
+            return
+        }
+        if (ScreenReaderStatus.cueSlider) {
+            detectBySlider(f, now)
+            return
+        }
+        if (!extract(f)) return
+        detect(now)
+        if (ScreenReaderStatus.zoomEnabled && stable == ScopeReading.SCOPED) trackZoom(f, now)
+    }
+
+    private fun ensureZoomLoaded(): ZoomTracker? {
+        val tracker = zoomTracker ?: return null
         if (zoomLoadedVersion != ScreenReaderStatus.zoomVersion) {
             tracker.load()
             zoomLoadedVersion = ScreenReaderStatus.zoomVersion
             val ready = tracker.ready
             main.post { ScreenReaderStatus.zoomReady = ready }
         }
+        return tracker
+    }
+
+    private fun trackZoom(f: ZoomFrame, now: Long) {
+        val tracker = ensureZoomLoaded() ?: return
         if (!tracker.ready) return
-        val result = tracker.track(frameOf(image)) ?: return
+        val result = tracker.track(f) ?: return
+        publishZoom(result, now)
+    }
+
+    private fun publishZoom(result: ZoomTracker.Result, now: Long) {
         if (now - lastZoomDebugAt >= 250) {
             lastZoomDebugAt = now
             val text = if (result.value < 0f) "slider not found (match %.0f)".format(result.score)
@@ -446,14 +576,49 @@ class ScreenReaderService : Service() {
         }
     }
 
+    /** "Scoped" = the zoom slider is on screen. It only exists in the scope view, so it is a clean cue. */
+    private fun detectBySlider(f: ZoomFrame, now: Long) {
+        val tracker = ensureZoomLoaded()
+        if (tracker == null || !tracker.ready) {
+            publishDebug(now, "Zoom slider not calibrated yet")
+            return
+        }
+        val result = tracker.track(f) ?: return
+        val present = result.value >= 0f
+        publishDebug(now, "slider %s (match %.0f)".format(if (present) "seen" else "not seen", result.score))
+        if (present && ScreenReaderStatus.zoomEnabled) publishZoom(result, now)
+        feed(
+            if (present) ScopeReading.SCOPED else ScopeReading.UNSCOPED,
+            strong = present && result.score < ZoomTracker.ACCEPT_SCORE / 2f
+        )
+    }
+
+    /** Debounces a per-frame sample into the steady reading the sight follows. */
+    private fun feed(sample: ScopeReading, strong: Boolean) {
+        if (sample == candidate) candidateFrames++ else {
+            candidate = sample
+            candidateFrames = 1
+        }
+        val needed = when {
+            candidate == ScopeReading.UNKNOWN -> 5
+            strong -> 1
+            else -> 2
+        }
+        if (candidate != stable && candidateFrames >= needed) stable = candidate
+        val result = stable
+        main.post {
+            ScreenReaderStatus.reading = result
+            OverlayService.reportReading(result)
+        }
+    }
+
     /** Fills [features] from the frame. Reads the pixels in place; no bitmap is made. */
-    private fun extract(image: Image): Boolean {
-        val plane = image.planes.firstOrNull() ?: return false
-        val buffer = plane.buffer
-        val pixelStride = plane.pixelStride
-        val rowStride = plane.rowStride
-        val w = image.width
-        val h = image.height
+    private fun extract(f: ZoomFrame): Boolean {
+        val buffer = f.buffer
+        val pixelStride = f.pixelStride
+        val rowStride = f.rowStride
+        val w = f.w
+        val h = f.h
         if (w < 16 || h < 16) return false
 
         val radius = BUTTON_RADIUS_DP * resources.displayMetrics.density * SCALE
@@ -634,21 +799,11 @@ class ScreenReaderService : Service() {
             }
             sample = if (dOn < dOff) ScopeReading.SCOPED else ScopeReading.UNSCOPED
         }
-        if (sample == candidate) candidateFrames++ else {
-            candidate = sample
-            candidateFrames = 1
-        }
-        val needed = if (candidate == ScopeReading.UNKNOWN) 5 else 2
-        if (candidate != stable && candidateFrames >= needed) stable = candidate
-        val result = stable
         publishDebug(
             now,
             "scoped %.1f  not scoped %.1f  limit %.0f".format(dOn, dOff, unknownAt)
         )
-        main.post {
-            ScreenReaderStatus.reading = result
-            OverlayService.reportReading(result)
-        }
+        feed(sample, strong = false)
     }
 
     private fun publishDebug(now: Long, text: String) {
@@ -675,6 +830,7 @@ class ScreenReaderService : Service() {
     }
 
     override fun onDestroy() {
+        a11yLoop = false
         ScreenReaderStatus.running = false
         ScreenReaderStatus.reading = ScopeReading.UNKNOWN
         if (capture != null) {

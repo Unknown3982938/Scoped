@@ -41,6 +41,10 @@ internal data class OverlayConfig(
     val readerIntervalMs: Int = 80,
     /** Dynamic zoom (Beta): the sight grows and shrinks with the game's zoom slider. */
     val zoomEnabled: Boolean = false,
+    /** Use the zoom slider being on screen as the "am I scoped?" signal instead of the button. */
+    val scopeCueSlider: Boolean = false,
+    /** Read the screen through the accessibility service (no screen-capture session). */
+    val captureViaAccessibility: Boolean = false,
     /** Sight scale at slider 100% (and its inverse at 0%). 1 = no effect. */
     val zoomStrength: Float = 1.8f,
     val controlButtonX: Float = 0.91f,
@@ -73,6 +77,8 @@ internal object ConfigStore {
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
             readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(20, 250),
             zoomEnabled = p.getBoolean("zoomEnabled", d.zoomEnabled),
+            scopeCueSlider = p.getBoolean("scopeCueSlider", d.scopeCueSlider),
+            captureViaAccessibility = p.getBoolean("captureViaAccessibility", d.captureViaAccessibility),
             zoomStrength = p.getFloat("zoomStrength", d.zoomStrength).coerceIn(1f, 3f),
             controlButtonX = p.getFloat("controlButtonX", d.controlButtonX),
             controlButtonY = p.getFloat("controlButtonY", d.controlButtonY),
@@ -99,6 +105,8 @@ internal object ConfigStore {
             .putFloat("readerTolerance", c.readerTolerance)
             .putInt("readerIntervalMs", c.readerIntervalMs)
             .putBoolean("zoomEnabled", c.zoomEnabled)
+            .putBoolean("scopeCueSlider", c.scopeCueSlider)
+            .putBoolean("captureViaAccessibility", c.captureViaAccessibility)
             .putFloat("zoomStrength", c.zoomStrength)
             .putFloat("controlButtonX", c.controlButtonX)
             .putFloat("controlButtonY", c.controlButtonY)
