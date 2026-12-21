@@ -62,6 +62,7 @@ internal object ScreenReaderStatus {
 
     /** Milliseconds between checks (the tuner's speed slider). */
     @Volatile var intervalMs = 80L
+    @Volatile var confirmFrames = 2
 
     // Dynamic zoom (kept separate from the scope detection above).
     @Volatile var zoomEnabled = false
@@ -378,6 +379,7 @@ class ScreenReaderService : Service() {
         ScreenReaderStatus.zoneH = config.zoneH
         ScreenReaderStatus.tolerance = config.readerTolerance
         ScreenReaderStatus.intervalMs = config.readerIntervalMs.toLong()
+        ScreenReaderStatus.confirmFrames = config.readerConfirmFrames
         ScreenReaderStatus.zoomEnabled = config.zoomEnabled
         zoomTracker = ZoomTracker(this).also { it.load() }
         zoomLoadedVersion = ScreenReaderStatus.zoomVersion
@@ -572,9 +574,9 @@ class ScreenReaderService : Service() {
             candidateFrames = 1
         }
         val needed = when {
-            candidate == ScopeReading.UNKNOWN -> 5
+            candidate == ScopeReading.UNKNOWN -> ScreenReaderStatus.confirmFrames + 3
             strong -> 1
-            else -> 2
+            else -> ScreenReaderStatus.confirmFrames
         }
         if (candidate != stable && candidateFrames >= needed) stable = candidate
         val result = stable

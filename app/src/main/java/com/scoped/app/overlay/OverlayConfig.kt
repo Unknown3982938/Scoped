@@ -39,6 +39,7 @@ internal data class OverlayConfig(
     val readerTolerance: Float = 0.35f,
     /** Milliseconds between Screen reading checks. Lower = quicker reaction, more battery. */
     val readerIntervalMs: Int = 80,
+    val readerConfirmFrames: Int = 2,
     /** Dynamic zoom (Beta): the sight grows and shrinks with the game's zoom slider. */
     val zoomEnabled: Boolean = false,
     /**
@@ -83,6 +84,7 @@ internal object ConfigStore {
             unscopeTaps = p.getInt("unscopeTaps", d.unscopeTaps).coerceIn(1, 2),
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
             readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(0, 250),
+            readerConfirmFrames = p.getInt("readerConfirmFrames", d.readerConfirmFrames).coerceIn(1, 4),
             zoomEnabled = p.getBoolean("zoomEnabled", d.zoomEnabled),
             zoneX = p.getFloat("zoneX", d.zoneX).coerceIn(0f, 1f),
             zoneY = p.getFloat("zoneY", d.zoneY).coerceIn(0f, 1f),
@@ -114,6 +116,7 @@ internal object ConfigStore {
             .putInt("unscopeTaps", c.unscopeTaps)
             .putFloat("readerTolerance", c.readerTolerance)
             .putInt("readerIntervalMs", c.readerIntervalMs)
+            .putInt("readerConfirmFrames", c.readerConfirmFrames)
             .putBoolean("zoomEnabled", c.zoomEnabled)
             .putFloat("zoneX", c.zoneX)
             .putFloat("zoneY", c.zoneY)

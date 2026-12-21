@@ -538,6 +538,7 @@ class OverlayService : Service() {
         ScreenReaderStatus.zoneH = c.zoneH
         ScreenReaderStatus.tolerance = c.readerTolerance
         ScreenReaderStatus.intervalMs = c.readerIntervalMs.toLong()
+        ScreenReaderStatus.confirmFrames = c.readerConfirmFrames
         ScreenReaderStatus.zoomEnabled = c.zoomEnabled
     }
 
@@ -999,7 +1000,8 @@ class OverlayService : Service() {
             new.zoneX != old.zoneX || new.zoneY != old.zoneY ||
             new.zoneW != old.zoneW || new.zoneH != old.zoneH ||
             new.readerTolerance != old.readerTolerance ||
-            new.readerIntervalMs != old.readerIntervalMs
+            new.readerIntervalMs != old.readerIntervalMs ||
+            new.readerConfirmFrames != old.readerConfirmFrames
         ) {
             publishRegion()
         }

@@ -348,6 +348,19 @@ private fun ControlsTab(
                         compact = true
                     )
                 }
+                LabeledSlider(
+                    label = "Confirm frames",
+                    valueText = "${config.readerConfirmFrames}",
+                    value = config.readerConfirmFrames.toFloat(),
+                    range = 1f..4f,
+                    onChange = { v -> onChange { it.copy(readerConfirmFrames = v.roundToInt().coerceIn(1, 4)) } }
+                )
+                ScText(
+                    "How many checks in a row must agree before the sight switches. 1 is fastest but can flicker; 2 is the default.",
+                    size = 11.sp,
+                    color = Ink.Muted,
+                    lineHeight = 14.sp
+                )
                 ScText(
                     "Lower reacts faster but uses more battery. Higher is steadier.",
                     size = 11.sp,

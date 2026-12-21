@@ -40,6 +40,7 @@ internal object CalibrationBackup {
                 .put("zoneH", c.zoneH.toDouble())
                 .put("readerTolerance", c.readerTolerance.toDouble())
                 .put("readerIntervalMs", c.readerIntervalMs)
+                .put("readerConfirmFrames", c.readerConfirmFrames)
                 .put("zoomStrength", c.zoomStrength.toDouble())
                 .put("unscopeTaps", c.unscopeTaps)
                 .put("directTouch", c.directTouch)
@@ -76,6 +77,7 @@ internal object CalibrationBackup {
                         readerTolerance = s.optDouble("readerTolerance", c.readerTolerance.toDouble())
                             .toFloat().coerceIn(0f, 1f),
                         readerIntervalMs = s.optInt("readerIntervalMs", c.readerIntervalMs).coerceIn(0, 250),
+                        readerConfirmFrames = s.optInt("readerConfirmFrames", c.readerConfirmFrames).coerceIn(1, 4),
                         zoomStrength = s.optDouble("zoomStrength", c.zoomStrength.toDouble())
                             .toFloat().coerceIn(1f, 3f),
                         unscopeTaps = s.optInt("unscopeTaps", c.unscopeTaps).coerceIn(1, 2),
