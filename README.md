@@ -110,18 +110,6 @@ APK output: `app/build/outputs/apk/debug/app-debug.apk`
 
 `.github/workflows/android.yml` builds a debug APK and uploads it as the `Scope.apk` workflow artifact. The version code is the workflow run number, so each build is newer than the last.
 
-### Signing and updates
-
-So a new APK installs over the old one without uninstalling, every build must use the same signing key. Create a keystore once and add three repository secrets (Settings, Secrets and variables, Actions):
-
-| Secret | Value |
-| --- | --- |
-| `KEYSTORE_BASE64` | The keystore file, Base64 encoded |
-| `KEYSTORE_PASSWORD` | Its password (used for the key too) |
-| `KEY_ALIAS` | The key alias |
-
-Without them the build falls back to a random debug key and updates will not install. Never commit the keystore or its passwords, and keep a private backup of both. If you lose them, nobody can update the app without uninstalling first. Do not change the app ID suffix.
-
 ## Licence
 
 See [LICENSE](LICENSE).
