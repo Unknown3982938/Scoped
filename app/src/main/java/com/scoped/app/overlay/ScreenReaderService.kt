@@ -126,6 +126,7 @@ class ScreenReaderService : Service() {
         private const val CAPTURE_MS = 100L
         private const val CAPTURE_SETTLE_MS = 350L
         private const val MIN_CONFIDENCE = 0.58f
+        private const val FAST_SWITCH_CONFIDENCE = 0.85f
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             val intent = Intent(context, ScreenReaderService::class.java)
@@ -769,11 +770,11 @@ class ScreenReaderService : Service() {
         val unknownAt = 6f + 24f * ScreenReaderStatus.tolerance
         val best = minOf(dOn, dOff)
         val worse = maxOf(dOn, dOff)
+        val confidence = worse / (best + worse + 0.0001f)
         val sample: ScopeReading
         if (best > unknownAt) {
             sample = ScopeReading.UNKNOWN
         } else {
-            val confidence = worse / (best + worse + 0.0001f)
             if (confidence < MIN_CONFIDENCE) {
                 // Too close to call: change nothing this frame.
                 publishDebug(now, "scoped %.1f  not scoped %.1f  (unsure)".format(dOn, dOff))
@@ -785,7 +786,7 @@ class ScreenReaderService : Service() {
             now,
             "scoped %.1f  not scoped %.1f  limit %.0f".format(dOn, dOff, unknownAt)
         )
-        feed(sample, strong = false)
+        feed(sample, strong = confidence >= FAST_SWITCH_CONFIDENCE)
     }
 
     private fun publishDebug(now: Long, text: String) {

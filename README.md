@@ -36,6 +36,7 @@ Shows the sight only while you are scoped, so it does not sit over the main menu
 - Everything stays on the phone. Pixels are averaged in memory and thrown away. No image is saved, recorded or sent anywhere, and the app has no network permission.
 - Capture is either Android's screen-capture permission (fast) or the accessibility screenshot call (slower, works while a screen recorder is running, Android 11 and newer).
 - Settings: reading zone, tolerance, "Check every" (0 to 250 ms, with a warning below 5 ms) and "Confirm frames".
+- Very confident scope matches switch on the first check; less certain matches still use the configured confirmation count.
 - Calibration is saved on the device and can be backed up to a file and restored.
 - **Dynamic zoom** (separate, optional): follows the in-game zoom slider and scales the sight to match.
 

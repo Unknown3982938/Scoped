@@ -356,7 +356,7 @@ private fun ControlsTab(
                     onChange = { v -> onChange { it.copy(readerConfirmFrames = v.roundToInt().coerceIn(1, 4)) } }
                 )
                 ScText(
-                    "How many checks in a row must agree before the sight switches. 1 is fastest but can flicker; 2 is the default.",
+                    "Uncertain matches wait for this many checks. Very confident matches switch immediately; 2 is the default for uncertain matches.",
                     size = 11.sp,
                     color = Ink.Muted,
                     lineHeight = 14.sp

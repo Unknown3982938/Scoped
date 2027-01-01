@@ -9,8 +9,16 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
 
-private val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-private val tintedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+private class SightDrawScratch {
+    val imagePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val tintedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    val markPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    val path = Path()
+    val bounds = RectF()
+    var tintColor: Int? = null
+}
+
+private val drawScratch = ThreadLocal.withInitial { SightDrawScratch() }
 
 /**
  * Draws a sight in world units. The caller must already have translated the canvas origin to
@@ -20,25 +28,37 @@ private val tintedPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLA
  * in-game overlay, so what you design is exactly what you get.
  */
 internal fun drawSightContent(canvas: Canvas, image: ImportedPng?, marks: List<SightMark>) {
+    val scratch = drawScratch.get()
     if (image != null) {
-        canvas.drawBitmap(
-            image.bitmap.asAndroidBitmap(),
-            null,
-            RectF(image.x, image.y, image.x + image.width, image.y + image.height),
-            if (image.tint != null) {
-                tintedPaint.colorFilter = android.graphics.PorterDuffColorFilter(
+        val paint = if (image.tint != null) {
+            if (scratch.tintColor != image.tint) {
+                scratch.tintColor = image.tint
+                scratch.tintedPaint.colorFilter = android.graphics.PorterDuffColorFilter(
                     image.tint,
                     android.graphics.PorterDuff.Mode.SRC_IN
                 )
-                tintedPaint
-            } else {
-                imagePaint
             }
+            scratch.tintedPaint
+        } else {
+            scratch.imagePaint
+        }
+        scratch.bounds.set(
+            image.x,
+            image.y,
+            image.x + image.width,
+            image.y + image.height
+        )
+        canvas.drawBitmap(
+            image.bitmap.asAndroidBitmap(),
+            null,
+            scratch.bounds,
+            paint
         )
     }
 
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val path = Path()
+    val paint = scratch.markPaint
+    val path = scratch.path
+    val bounds = scratch.bounds
     for (mark in marks) {
         paint.reset()
         paint.isAntiAlias = true
@@ -66,7 +86,7 @@ internal fun drawSightContent(canvas: Canvas, image: ImportedPng?, marks: List<S
             "RECTANGLE", "ELLIPSE" -> if (mark.points.size >= 2) {
                 val first = mark.points.first()
                 val last = mark.points.last()
-                val bounds = RectF(
+                bounds.set(
                     minOf(first.x, last.x),
                     minOf(first.y, last.y),
                     maxOf(first.x, last.x),
