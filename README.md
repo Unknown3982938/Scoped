@@ -102,7 +102,7 @@ Projects are stored as small JSON files in the app's private storage. All drawin
 - JDK 17, Gradle 8.11.1
 
 ```bash
-gradle :app:assembleDebug
+./gradlew :app:assembleDebug
 ```
 
 APK output: `app/build/outputs/apk/debug/app-debug.apk`
