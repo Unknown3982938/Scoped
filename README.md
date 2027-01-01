@@ -37,6 +37,7 @@ Shows the sight only while you are scoped, so it does not sit over the main menu
 - Capture is either Android's screen-capture permission (fast) or the accessibility screenshot call (slower, works while a screen recorder is running, Android 11 and newer).
 - Settings: reading zone, tolerance, "Check every" (0 to 250 ms, with a warning below 5 ms) and "Confirm frames".
 - Very confident scope matches switch on the first check; less certain matches still use the configured confirmation count.
+- Optional timing diagnostics in the in-game Controls tab show capture cadence, processing time, match confidence and overlay update delay. They are off by default and do not save or share screenshots.
 - Calibration is saved on the device and can be backed up to a file and restored.
 - **Dynamic zoom** (separate, optional): follows the in-game zoom slider and scales the sight to match.
 

@@ -40,6 +40,8 @@ internal data class OverlayConfig(
     /** Milliseconds between Screen reading checks. Lower = quicker reaction, more battery. */
     val readerIntervalMs: Int = 80,
     val readerConfirmFrames: Int = 2,
+    /** Shows local Screen reading timing diagnostics in the tuner when enabled. */
+    val readerDiagnosticsEnabled: Boolean = false,
     /** Dynamic zoom (Beta): the sight grows and shrinks with the game's zoom slider. */
     val zoomEnabled: Boolean = false,
     /**
@@ -85,6 +87,7 @@ internal object ConfigStore {
             readerTolerance = p.getFloat("readerTolerance", d.readerTolerance).coerceIn(0f, 1f),
             readerIntervalMs = p.getInt("readerIntervalMs", d.readerIntervalMs).coerceIn(0, 250),
             readerConfirmFrames = p.getInt("readerConfirmFrames", d.readerConfirmFrames).coerceIn(1, 4),
+            readerDiagnosticsEnabled = p.getBoolean("readerDiagnosticsEnabled", d.readerDiagnosticsEnabled),
             zoomEnabled = p.getBoolean("zoomEnabled", d.zoomEnabled),
             zoneX = p.getFloat("zoneX", d.zoneX).coerceIn(0f, 1f),
             zoneY = p.getFloat("zoneY", d.zoneY).coerceIn(0f, 1f),
@@ -117,6 +120,7 @@ internal object ConfigStore {
             .putFloat("readerTolerance", c.readerTolerance)
             .putInt("readerIntervalMs", c.readerIntervalMs)
             .putInt("readerConfirmFrames", c.readerConfirmFrames)
+            .putBoolean("readerDiagnosticsEnabled", c.readerDiagnosticsEnabled)
             .putBoolean("zoomEnabled", c.zoomEnabled)
             .putFloat("zoneX", c.zoneX)
             .putFloat("zoneY", c.zoneY)
