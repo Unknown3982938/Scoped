@@ -276,50 +276,6 @@ private fun ControlsTab(
                 if (ScreenReaderStatus.debug.isNotBlank()) {
                     ScText(ScreenReaderStatus.debug, size = 10.sp, color = Ink.Muted)
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        ScText("Timing diagnostics", size = 12.sp, weight = FontWeight.SemiBold)
-                        ScText(
-                            "Show live capture, analysis and overlay timing. Off by default.",
-                            size = 10.sp,
-                            color = Ink.Muted,
-                            lineHeight = 13.sp
-                        )
-                    }
-                    ScSwitch(config.readerDiagnosticsEnabled) { enabled ->
-                        onChange { it.copy(readerDiagnosticsEnabled = enabled) }
-                    }
-                }
-                if (config.readerDiagnosticsEnabled) {
-                    ScText(
-                        ScreenReaderStatus.timingDebug.ifBlank {
-                            "Waiting for screen-reader frames"
-                        },
-                        size = 10.sp,
-                        color = Ink.Muted,
-                        lineHeight = 13.sp
-                    )
-                    if (ScreenReaderStatus.overlayTimingDebug.isNotBlank()) {
-                        ScText(
-                            ScreenReaderStatus.overlayTimingDebug,
-                            size = 10.sp,
-                            color = Ink.Muted,
-                            lineHeight = 13.sp
-                        )
-                    }
-                    ScText(
-                        "Timing is measured locally. No screenshots or frame data are saved or shared.",
-                        size = 10.sp,
-                        color = Ink.Muted,
-                        lineHeight = 13.sp
-                    )
-                    ScText(
-                        "Frame/check = time between callbacks/analyses; prep/analyze = processing time; request = accessibility screenshot delay.",
-                        size = 10.sp,
-                        color = Ink.Muted,
-                        lineHeight = 13.sp
-                    )
-                }
                 ScText(
                     "1. Place the reading zone over something that changes when you scope.\n2. Stand NOT scoped, tap the first button, look around until it finishes.\n3. Scope in, tap the second button, look around.\nRepeat in another spot for better results. Change the zone and you must capture again.",
                     size = 11.sp,
@@ -400,7 +356,7 @@ private fun ControlsTab(
                     onChange = { v -> onChange { it.copy(readerConfirmFrames = v.roundToInt().coerceIn(1, 4)) } }
                 )
                 ScText(
-                    "Uncertain matches wait for this many checks. Very confident matches switch immediately; 2 is the default for uncertain matches.",
+                    "How many checks in a row must agree before the sight switches. 1 is fastest but can flicker; 2 is the default.",
                     size = 11.sp,
                     color = Ink.Muted,
                     lineHeight = 14.sp

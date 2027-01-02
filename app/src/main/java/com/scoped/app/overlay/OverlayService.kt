@@ -92,9 +92,9 @@ class OverlayService : Service() {
         private var live: OverlayService? = null
 
         /** Called by Screen reading (any thread) with its debounced result. */
-        internal fun reportReading(reading: ScopeReading, decisionAtNanos: Long) {
+        internal fun reportReading(reading: ScopeReading) {
             val service = live ?: return
-            service.main.post { service.onReading(reading, decisionAtNanos) }
+            service.main.post { service.onReading(reading) }
         }
 
         /** Called on the main thread with the zoom slider position, 0..1 (1 = top). */
@@ -539,15 +539,6 @@ class OverlayService : Service() {
         ScreenReaderStatus.tolerance = c.readerTolerance
         ScreenReaderStatus.intervalMs = c.readerIntervalMs.toLong()
         ScreenReaderStatus.confirmFrames = c.readerConfirmFrames
-        ScreenReaderStatus.diagnosticsEnabled = c.readerDiagnosticsEnabled
-        if (c.readerDiagnosticsEnabled) {
-            if (ScreenReaderStatus.timingDebug.isBlank()) {
-                ScreenReaderStatus.timingDebug = "Waiting for screen-reader frames"
-            }
-        } else {
-            ScreenReaderStatus.timingDebug = ""
-            ScreenReaderStatus.overlayTimingDebug = ""
-        }
         ScreenReaderStatus.zoomEnabled = c.zoomEnabled
     }
 
@@ -661,43 +652,11 @@ class OverlayService : Service() {
     }
 
     /** Debounced result from Screen reading (already on the main thread). */
-    private fun onReading(reading: ScopeReading, decisionAtNanos: Long) {
-        val reportTiming = ScreenReaderStatus.diagnosticsEnabled && decisionAtNanos > 0L
-        if (!ready || destroyed) {
-            if (reportTiming) reportReadingTiming(decisionAtNanos, "overlay unavailable")
-            return
-        }
-        if (!readerUsable()) {
-            if (reportTiming) reportReadingTiming(decisionAtNanos, "reader not usable")
-            return
-        }
-        if (forwarding) {
-            if (reportTiming) reportReadingTiming(decisionAtNanos, "waiting for forwarded tap")
-            return
-        }
-        if (SystemClock.uptimeMillis() < settleUntil) {
-            if (reportTiming) reportReadingTiming(decisionAtNanos, "manual settle window")
-            return
-        }
+    private fun onReading(reading: ScopeReading) {
+        if (!ready || destroyed || !readerUsable() || forwarding) return
+        if (SystemClock.uptimeMillis() < settleUntil) return
         // Anything that is not clearly "scoped" (including menus and loading screens) hides the sight.
-        val wasScoped = scoped
         setScoped(reading == ScopeReading.SCOPED)
-        if (reportTiming) {
-            val reason = if (wasScoped == scoped) {
-                "already in ${if (scoped) "scoped" else "unscoped"} state"
-            } else {
-                "sight visibility updated"
-            }
-            reportReadingTiming(decisionAtNanos, reason)
-        }
-    }
-
-    private fun reportReadingTiming(decisionAtNanos: Long, reason: String) {
-        val elapsedMs =
-            ((SystemClock.elapsedRealtimeNanos() - decisionAtNanos) / 1_000_000L)
-                .coerceAtLeast(0L)
-        ScreenReaderStatus.overlayTimingDebug =
-            "Decision to overlay: ${elapsedMs}ms · $reason"
     }
 
     // --- Forward mode ---
@@ -1042,8 +1001,7 @@ class OverlayService : Service() {
             new.zoneW != old.zoneW || new.zoneH != old.zoneH ||
             new.readerTolerance != old.readerTolerance ||
             new.readerIntervalMs != old.readerIntervalMs ||
-            new.readerConfirmFrames != old.readerConfirmFrames ||
-            new.readerDiagnosticsEnabled != old.readerDiagnosticsEnabled
+            new.readerConfirmFrames != old.readerConfirmFrames
         ) {
             publishRegion()
         }

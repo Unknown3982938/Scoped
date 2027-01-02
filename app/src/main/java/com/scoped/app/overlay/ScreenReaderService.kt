@@ -45,8 +45,6 @@ internal object ScreenReaderStatus {
 
     /** One line of live numbers, shown in the tuner so calibration can be judged. */
     var debug by mutableStateOf("")
-    var timingDebug by mutableStateOf("")
-    var overlayTimingDebug by mutableStateOf("")
     var onSamples by mutableIntStateOf(0)
     var offSamples by mutableIntStateOf(0)
 
@@ -65,7 +63,6 @@ internal object ScreenReaderStatus {
     /** Milliseconds between checks (the tuner's speed slider). */
     @Volatile var intervalMs = 80L
     @Volatile var confirmFrames = 2
-    @Volatile var diagnosticsEnabled = false
 
     // Dynamic zoom (kept separate from the scope detection above).
     @Volatile var zoomEnabled = false
@@ -129,8 +126,6 @@ class ScreenReaderService : Service() {
         private const val CAPTURE_MS = 100L
         private const val CAPTURE_SETTLE_MS = 350L
         private const val MIN_CONFIDENCE = 0.58f
-        private const val FAST_SWITCH_CONFIDENCE = 0.85f
-        private const val TIMING_PUBLISH_INTERVAL_NS = 500_000_000L
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             val intent = Intent(context, ScreenReaderService::class.java)
@@ -277,18 +272,7 @@ class ScreenReaderService : Service() {
     private var a11yLoop = false
     private var a11yBuffer: java.nio.ByteBuffer? = null
     private var a11yFailures = 0
-    private var diagnosticsWasEnabled = false
     private var lastAnalysisAt = 0L
-    private var lastFrameAtNanos = 0L
-    private var lastAnalysisAtNanos = 0L
-    private var lastTimingPublishAtNanos = 0L
-    private var frameGapMs = -1L
-    private var analysisGapMs = -1L
-    private var screenshotRoundTripMs = -1L
-    private var preparationMs = -1L
-    private var analysisDurationMs = -1f
-    private var lastConfidence = -1f
-    private var lastDecisionSummary = "Waiting for frames"
     private var lastDebugAt = 0L
     private var lastZoomDebugAt = 0L
     private var stable = ScopeReading.UNKNOWN
@@ -396,11 +380,6 @@ class ScreenReaderService : Service() {
         ScreenReaderStatus.tolerance = config.readerTolerance
         ScreenReaderStatus.intervalMs = config.readerIntervalMs.toLong()
         ScreenReaderStatus.confirmFrames = config.readerConfirmFrames
-        ScreenReaderStatus.diagnosticsEnabled = config.readerDiagnosticsEnabled
-        if (!config.readerDiagnosticsEnabled) {
-            ScreenReaderStatus.timingDebug = ""
-            ScreenReaderStatus.overlayTimingDebug = ""
-        }
         ScreenReaderStatus.zoomEnabled = config.zoomEnabled
         zoomTracker = ZoomTracker(this).also { it.load() }
         zoomLoadedVersion = ScreenReaderStatus.zoomVersion
@@ -436,25 +415,13 @@ class ScreenReaderService : Service() {
         if (!a11yLoop) return
         val handler = workerHandler ?: return
         val started = SystemClock.elapsedRealtime()
-        val timingEnabled = ScreenReaderStatus.diagnosticsEnabled
-        val startedAtNanos = if (timingEnabled) SystemClock.elapsedRealtimeNanos() else 0L
         val queued = GameInputAccessibilityService.screenshot({ task -> handler.post(task) }) { bitmap ->
             try {
                 if (bitmap != null && a11yLoop) {
                     a11yFailures = 0
-                    val receivedAtNanos =
-                        if (timingEnabled) SystemClock.elapsedRealtimeNanos() else 0L
-                    if (timingEnabled) {
-                        screenshotRoundTripMs =
-                            ((receivedAtNanos - startedAtNanos) / 1_000_000L).coerceAtLeast(0L)
-                    }
-                    processFrame(frameOfBitmap(bitmap), receivedAtNanos)
+                    processFrame(frameOfBitmap(bitmap))
                 } else if (bitmap == null) {
                     a11yFailures++
-                    if (timingEnabled) {
-                        lastDecisionSummary = "Screenshot failed"
-                        publishTimingDiagnostics(SystemClock.elapsedRealtimeNanos())
-                    }
                 }
             } finally {
                 bitmap?.recycle()
@@ -463,10 +430,6 @@ class ScreenReaderService : Service() {
         }
         if (!queued) {
             a11yFailures++
-            if (timingEnabled) {
-                lastDecisionSummary = "Screenshot request rejected"
-                publishTimingDiagnostics(SystemClock.elapsedRealtimeNanos())
-            }
             scheduleNextPoll(started)
         }
     }
@@ -521,8 +484,6 @@ class ScreenReaderService : Service() {
     // ---------------------------------------------------------------------------------------
 
     private fun onFrame(source: ImageReader) {
-        val timingEnabled = ScreenReaderStatus.diagnosticsEnabled
-        val receivedAtNanos = if (timingEnabled) SystemClock.elapsedRealtimeNanos() else 0L
         // Always take the frame, even when we skip it, so the capture pipeline never stalls.
         val image = try {
             source.acquireLatestImage()
@@ -530,7 +491,7 @@ class ScreenReaderService : Service() {
             null
         } ?: return
         try {
-            processFrame(frameOf(image), receivedAtNanos)
+            processFrame(frameOf(image))
         } finally {
             image.close()
         }
@@ -542,31 +503,7 @@ class ScreenReaderService : Service() {
     }
 
     /** Everything that happens to a frame, whichever way it was captured. */
-    private fun processFrame(f: ZoomFrame, receivedAtNanos: Long) {
-        val diagnostics = ScreenReaderStatus.diagnosticsEnabled
-        if (diagnostics && !diagnosticsWasEnabled) {
-            lastFrameAtNanos = 0L
-            lastAnalysisAtNanos = 0L
-            lastTimingPublishAtNanos = 0L
-            frameGapMs = -1L
-            analysisGapMs = -1L
-            screenshotRoundTripMs = -1L
-            preparationMs = -1L
-            analysisDurationMs = -1f
-            lastConfidence = -1f
-            lastDecisionSummary = "Collecting timing samples"
-        }
-        diagnosticsWasEnabled = diagnostics
-        val processingStartedAtNanos =
-            if (diagnostics) SystemClock.elapsedRealtimeNanos() else 0L
-        if (diagnostics && receivedAtNanos > 0L) {
-            if (lastFrameAtNanos > 0L) {
-                frameGapMs = ((receivedAtNanos - lastFrameAtNanos) / 1_000_000L).coerceAtLeast(0L)
-            }
-            lastFrameAtNanos = receivedAtNanos
-            preparationMs = ((processingStartedAtNanos - receivedAtNanos) / 1_000_000L)
-                .coerceAtLeast(0L)
-        }
+    private fun processFrame(f: ZoomFrame) {
         val now = SystemClock.elapsedRealtime()
         val zj = zoomJob
         if (zj != null) {
@@ -582,89 +519,19 @@ class ScreenReaderService : Service() {
         }
         val job = capture
         val interval = if (job != null) CAPTURE_MS else ScreenReaderStatus.intervalMs
-        if (now - lastAnalysisAt < interval) {
-            if (diagnostics) publishTimingDiagnostics(processingStartedAtNanos)
-            return
-        }
-        if (job == null && ScreenReaderStatus.paused) {
-            if (diagnostics) {
-                lastDecisionSummary = "Paused"
-                publishTimingDiagnostics(processingStartedAtNanos)
-            }
-            return
-        }
+        if (now - lastAnalysisAt < interval) return
+        if (job == null && ScreenReaderStatus.paused) return
         if (job != null && now < job.startAt) return
-        if (diagnostics && lastAnalysisAtNanos > 0L) {
-            analysisGapMs =
-                ((processingStartedAtNanos - lastAnalysisAtNanos) / 1_000_000L).coerceAtLeast(0L)
-        }
         lastAnalysisAt = now
-        if (diagnostics) lastAnalysisAtNanos = processingStartedAtNanos
         if (loadedVersion != ScreenReaderStatus.calibrationVersion) reloadModel()
-        val analysisStartedAtNanos =
-            if (diagnostics) SystemClock.elapsedRealtimeNanos() else 0L
         if (job != null) {
-            if (!extract(f)) {
-                if (diagnostics) {
-                    analysisDurationMs =
-                        (SystemClock.elapsedRealtimeNanos() - analysisStartedAtNanos) / 1_000_000f
-                    lastDecisionSummary = "Calibration sample unavailable"
-                    publishTimingDiagnostics(processingStartedAtNanos)
-                }
-                return
-            }
+            if (!extract(f)) return
             recordCapture(job)
-            if (diagnostics) {
-                analysisDurationMs =
-                    (SystemClock.elapsedRealtimeNanos() - analysisStartedAtNanos) / 1_000_000f
-                lastDecisionSummary = "Capturing calibration sample"
-                publishTimingDiagnostics(processingStartedAtNanos)
-            }
             return
         }
-        if (!extract(f)) {
-            if (diagnostics) {
-                analysisDurationMs =
-                    (SystemClock.elapsedRealtimeNanos() - analysisStartedAtNanos) / 1_000_000f
-                lastDecisionSummary = "Frame unavailable"
-                publishTimingDiagnostics(processingStartedAtNanos)
-            }
-            return
-        }
+        if (!extract(f)) return
         detect(now)
-        if (diagnostics) {
-            analysisDurationMs =
-                (SystemClock.elapsedRealtimeNanos() - analysisStartedAtNanos) / 1_000_000f
-            publishTimingDiagnostics(processingStartedAtNanos)
-        }
         if (ScreenReaderStatus.zoomEnabled && stable == ScopeReading.SCOPED) trackZoom(f, now)
-    }
-
-    private fun publishTimingDiagnostics(nowNanos: Long) {
-        if (!ScreenReaderStatus.diagnosticsEnabled ||
-            nowNanos - lastTimingPublishAtNanos < TIMING_PUBLISH_INTERVAL_NS
-        ) return
-        lastTimingPublishAtNanos = nowNanos
-        val mode = if (a11yLoop) "Accessibility" else "Fast capture"
-        val confidence = if (lastConfidence >= 0f) "${(lastConfidence * 100).roundToInt()}%"
-        else "n/a"
-        fun ms(value: Long) = if (value >= 0L) "${value}ms" else "n/a"
-        val request = if (a11yLoop && screenshotRoundTripMs >= 0L) {
-            " · request ${ms(screenshotRoundTripMs)}"
-        } else {
-            ""
-        }
-        val duration = if (analysisDurationMs >= 0f) {
-            "%.1fms".format(java.util.Locale.US, analysisDurationMs)
-        } else {
-            "n/a"
-        }
-        val line = "$mode · frame ${ms(frameGapMs)} · check ${ms(analysisGapMs)} · " +
-            "prep ${ms(preparationMs)} · analyze $duration · match $confidence · " +
-            "$lastDecisionSummary$request"
-        main.post {
-            if (ScreenReaderStatus.diagnosticsEnabled) ScreenReaderStatus.timingDebug = line
-        }
     }
 
     private fun ensureZoomLoaded(): ZoomTracker? {
@@ -711,27 +578,11 @@ class ScreenReaderService : Service() {
             strong -> 1
             else -> ScreenReaderStatus.confirmFrames
         }
-        val changed = candidate != stable && candidateFrames >= needed
-        if (changed) stable = candidate
+        if (candidate != stable && candidateFrames >= needed) stable = candidate
         val result = stable
-        val diagnostics = ScreenReaderStatus.diagnosticsEnabled
-        if (diagnostics) {
-            if (changed) {
-                lastDecisionSummary = "Detected ${result.name.lowercase()}"
-            } else if (candidate != stable) {
-                lastDecisionSummary = "Confirming ${candidate.name.lowercase()} " +
-                    "$candidateFrames/$needed"
-            }
-        }
-        val decisionAtNanos =
-            if (changed && diagnostics) {
-                SystemClock.elapsedRealtimeNanos()
-            } else {
-                0L
-            }
         main.post {
             ScreenReaderStatus.reading = result
-            OverlayService.reportReading(result, decisionAtNanos)
+            OverlayService.reportReading(result)
         }
     }
 
@@ -905,20 +756,11 @@ class ScreenReaderService : Service() {
     }
 
     private fun detect(now: Long) {
-        val diagnostics = ScreenReaderStatus.diagnosticsEnabled
         if (on.n < MIN_SAMPLES || off.n < MIN_SAMPLES) {
-            if (diagnostics) {
-                lastConfidence = -1f
-                lastDecisionSummary = "Not calibrated"
-            }
             publishDebug(now, "Not calibrated yet")
             return
         }
         if (spotMoved()) {
-            if (diagnostics) {
-                lastConfidence = -1f
-                lastDecisionSummary = "Reading zone changed"
-            }
             publishDebug(now, "Zone changed: capture both states again")
             return
         }
@@ -928,15 +770,12 @@ class ScreenReaderService : Service() {
         val best = minOf(dOn, dOff)
         val worse = maxOf(dOn, dOff)
         val confidence = worse / (best + worse + 0.0001f)
-        if (diagnostics) lastConfidence = confidence
         val sample: ScopeReading
         if (best > unknownAt) {
-            if (diagnostics) lastDecisionSummary = "Unknown: outside match limit"
             sample = ScopeReading.UNKNOWN
         } else {
             if (confidence < MIN_CONFIDENCE) {
                 // Too close to call: change nothing this frame.
-                if (diagnostics) lastDecisionSummary = "Ambiguous match"
                 publishDebug(now, "scoped %.1f  not scoped %.1f  (unsure)".format(dOn, dOff))
                 return
             }
@@ -946,7 +785,7 @@ class ScreenReaderService : Service() {
             now,
             "scoped %.1f  not scoped %.1f  limit %.0f".format(dOn, dOff, unknownAt)
         )
-        feed(sample, strong = confidence >= FAST_SWITCH_CONFIDENCE)
+        feed(sample, strong = false)
     }
 
     private fun publishDebug(now: Long, text: String) {
